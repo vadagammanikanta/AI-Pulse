@@ -27,11 +27,11 @@ export const FooterStatus: React.FC = () => {
 
   const dotClass =
     status === "healthy"
-      ? "bg-emerald-500"
+      ? "bg-[#2EE6A6]"
       : status === "warning"
       ? "bg-amber-400"
       : status === "error"
-      ? "bg-[#FF5A4E]"
+      ? "bg-[#FF5C6C]"
       : "bg-slate-400";
 
   const label =
@@ -46,7 +46,7 @@ export const FooterStatus: React.FC = () => {
   return (
     <Link
       href="/status"
-      className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full border border-slate-200/80 dark:border-white/10 bg-white/70 dark:bg-white/5 hover:border-[#4338F5]/50 transition-colors text-[11px] font-medium text-[#14162B]/75 dark:text-[#F7F8FC]/75"
+      className="inline-flex items-center gap-2 text-[13px] font-medium text-[#172033]/75 dark:text-[#E6F4EC]/75 hover:text-[#1F5EFF] dark:hover:text-[#2EE6A6] transition-colors"
       title="Open system health & pipeline telemetry"
     >
       <span className={`w-2 h-2 rounded-full ${dotClass}`} aria-hidden="true" />

@@ -2,7 +2,7 @@
 
 import React, { useMemo } from "react";
 import { FeedItem } from "@/lib/types";
-import { Activity, X } from "lucide-react";
+import { X } from "lucide-react";
 
 interface PulseLineProps {
   items: FeedItem[];
@@ -17,12 +17,15 @@ interface DayBucket {
   maxScore: number;
 }
 
+/**
+ * 7-day pulse strip — rendered ONLY when 3+ distinct days of data exist.
+ */
 export const PulseLine: React.FC<PulseLineProps> = ({
   items,
   selectedDate,
   onSelectDate,
 }) => {
-  const buckets: DayBucket[] = useMemo(() => {
+  const { buckets, activeDaysCount } = useMemo(() => {
     const days: DayBucket[] = [];
     const now = new Date();
     const byDate = new Map<string, { count: number; maxScore: number }>();
@@ -46,133 +49,74 @@ export const PulseLine: React.FC<PulseLineProps> = ({
       const stats = byDate.get(key) || { count: 0, maxScore: 0 };
       days.push({
         date: key,
-        shortLabel: d.toLocaleDateString(undefined, { weekday: "short", day: "numeric" }),
+        shortLabel: d.toLocaleDateString(undefined, { weekday: "short" }),
         count: stats.count,
         maxScore: stats.maxScore,
       });
     }
-    return days;
+
+    const activeDays = days.filter((d) => d.count > 0).length;
+    return { buckets: days, activeDaysCount: activeDays };
   }, [items]);
 
-  const baseline = 36;
-  const slotWidth = 100;
-  const points = buckets
-    .map((b, idx) => {
-      const cx = idx * slotWidth + 50;
-      const amp = b.maxScore > 0 ? Math.max(8, (b.maxScore / 100) * 28) : 0;
-      if (amp === 0) {
-        return `${cx - 35},${baseline} ${cx + 35},${baseline}`;
-      }
-      return [
-        `${cx - 22},${baseline}`,
-        `${cx - 10},${baseline + 3}`,
-        `${cx},${baseline - amp}`,
-        `${cx + 9},${baseline + 5}`,
-        `${cx + 18},${baseline}`,
-      ].join(" ");
-    })
-    .join(" ");
+  if (activeDaysCount < 3) {
+    return null;
+  }
 
   return (
     <section
-      aria-label="7-day pulse line"
-      className="rounded-2xl bg-white dark:bg-white/5 border border-[#14162B]/10 dark:border-white/10 px-4 py-3 flex flex-col md:flex-row md:items-center gap-3"
+      aria-label="7-day pulse strip"
+      className="py-2.5 border-y border-[#172033]/10 dark:border-[#E6F4EC]/10 flex flex-wrap items-center justify-between gap-3"
     >
-      <div className="flex items-center justify-between md:w-44 shrink-0">
-        <div className="flex items-center gap-2 text-xs font-semibold text-[#14162B]/80 dark:text-[#F7F8FC]/80">
-          <Activity className="w-3.5 h-3.5 text-[#4338F5]" />
-          <span className="font-display uppercase tracking-wider">7-Day Pulse</span>
-        </div>
+      <span className="text-[13px] font-medium text-[#172033]/70 dark:text-[#E6F4EC]/70">
+        7-day pulse
+      </span>
+
+      <div className="flex items-center gap-2 overflow-x-auto">
+        {buckets.map((b) => {
+          const isSelected = selectedDate === b.date;
+          const heightPx = b.maxScore > 0 ? Math.max(6, Math.round((b.maxScore / 100) * 20)) : 3;
+          const isHigh = b.maxScore >= 75;
+          return (
+            <button
+              key={b.date}
+              type="button"
+              onClick={() => onSelectDate(isSelected ? null : b.date)}
+              title={`${b.date}: ${b.count} item(s), top score ${b.maxScore}`}
+              className={`flex flex-col items-center gap-1 px-2 py-1 rounded-md text-[13px] transition-colors ${
+                isSelected
+                  ? "bg-[#1F5EFF]/12 dark:bg-[#2EE6A6]/15 text-[#1F5EFF] dark:text-[#2EE6A6] font-semibold"
+                  : "text-[#172033]/70 dark:text-[#E6F4EC]/70 hover:bg-[#172033]/5 dark:hover:bg-[#0D2119]"
+              }`}
+            >
+              <span className="h-5 flex items-end">
+                <span
+                  className={`w-1.5 rounded-full ${
+                    b.count === 0
+                      ? "bg-[#172033]/15 dark:bg-[#E6F4EC]/15"
+                      : isHigh
+                      ? "bg-[#FF5C6C]"
+                      : "bg-[#1F5EFF] dark:bg-[#2EE6A6]"
+                  }`}
+                  style={{ height: `${heightPx}px` }}
+                />
+              </span>
+              <span>{b.shortLabel}</span>
+            </button>
+          );
+        })}
+
         {selectedDate && (
           <button
             type="button"
             onClick={() => onSelectDate(null)}
-            className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#4338F5]/15 text-[#4338F5] dark:text-[#9D97FF]"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[13px] text-[#1F5EFF] dark:text-[#2EE6A6] hover:underline"
+            aria-label="Clear day filter"
           >
-            <span>{selectedDate.slice(5)}</span>
-            <X className="w-3 h-3" />
+            <X className="w-3.5 h-3.5" />
+            Clear
           </button>
         )}
-      </div>
-
-      <div className="flex-1 min-w-0">
-        <svg
-          viewBox="0 0 700 44"
-          className="w-full h-10 overflow-visible"
-          role="img"
-          aria-label="7-day release importance heartbeat timeline"
-        >
-          <defs>
-            <linearGradient id="pulseGrad" x1="0" y1="0" x2="1" y2="0">
-              <stop offset="0%" stopColor="#4338F5" stopOpacity="0.4" />
-              <stop offset="100%" stopColor="#4338F5" stopOpacity="1" />
-            </linearGradient>
-          </defs>
-          <line
-            x1="0"
-            y1={baseline}
-            x2="700"
-            y2={baseline}
-            stroke="currentColor"
-            className="text-[#14162B]/10 dark:text-white/10"
-            strokeWidth="1"
-          />
-          <polyline
-            fill="none"
-            stroke="url(#pulseGrad)"
-            strokeWidth="2"
-            strokeLinejoin="round"
-            strokeLinecap="round"
-            points={points}
-          />
-          {buckets.map((b, idx) => {
-            const cx = idx * slotWidth + 50;
-            const amp = b.maxScore > 0 ? Math.max(8, (b.maxScore / 100) * 28) : 0;
-            const cy = baseline - amp;
-            const isSelected = selectedDate === b.date;
-            const isHigh = b.maxScore >= 75;
-            return (
-              <g
-                key={b.date}
-                className="cursor-pointer"
-                onClick={() => onSelectDate(isSelected ? null : b.date)}
-              >
-                <rect x={idx * slotWidth} y={0} width={slotWidth} height={44} fill="transparent" />
-                {b.count > 0 && (
-                  <circle
-                    cx={cx}
-                    cy={cy}
-                    r={isSelected ? 4.5 : 3}
-                    fill={isHigh ? "#FF5A4E" : "#4338F5"}
-                  />
-                )}
-              </g>
-            );
-          })}
-        </svg>
-
-        <div className="grid grid-cols-7 gap-1">
-          {buckets.map((b) => {
-            const isSelected = selectedDate === b.date;
-            return (
-              <button
-                key={b.date}
-                type="button"
-                onClick={() => onSelectDate(isSelected ? null : b.date)}
-                title={`${b.date}: ${b.count} item(s), top score ${b.maxScore}`}
-                className={`text-center py-0.5 rounded text-[10px] font-mono transition-colors ${
-                  isSelected
-                    ? "bg-[#4338F5] text-white font-semibold"
-                    : b.count > 0
-                    ? "text-[#14162B]/80 dark:text-[#F7F8FC]/85 font-semibold hover:bg-[#4338F5]/10"
-                    : "text-[#14162B]/40 dark:text-[#F7F8FC]/40 hover:bg-[#14162B]/5 dark:hover:bg-white/5"
-                }`}
-              >
-                {b.shortLabel}
-              </button>
-            );
-          })}
-        </div>
       </div>
     </section>
   );
