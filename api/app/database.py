@@ -75,6 +75,22 @@ CREATE INDEX IF NOT EXISTS idx_raw_ingested    ON raw_items(ingested_at DESC);
 CREATE INDEX IF NOT EXISTS idx_raw_source      ON raw_items(source_id);
 CREATE INDEX IF NOT EXISTS idx_raw_url         ON raw_items(url);
 
+-- ── Source health tracking ──────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS source_health (
+    source_id              INTEGER PRIMARY KEY REFERENCES sources(id) ON DELETE CASCADE,
+    last_success_at        TEXT,
+    last_item_count        INTEGER NOT NULL DEFAULT 0,
+    last_fetched_count     INTEGER NOT NULL DEFAULT 0,
+    last_new_count         INTEGER NOT NULL DEFAULT 0,
+    last_deduped_count     INTEGER NOT NULL DEFAULT 0,
+    last_filtered_count    INTEGER NOT NULL DEFAULT 0,
+    consecutive_empty_runs INTEGER NOT NULL DEFAULT 0,
+    last_error             TEXT,
+    health_status          TEXT NOT NULL DEFAULT 'healthy' CHECK (health_status IN ('healthy', 'unhealthy')),
+    last_warning_sent_at   TEXT,
+    not_modified           INTEGER NOT NULL DEFAULT 0
+);
+
 -- ── Items (processed; summaries + metadata only, no full text) ─────────────
 CREATE TABLE IF NOT EXISTS items (
     id                   INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -99,14 +115,18 @@ CREATE TABLE IF NOT EXISTS items (
     embedding_model      TEXT,
     saved                INTEGER NOT NULL DEFAULT 0,
     validator_result     TEXT,
+    skill_area           TEXT,
+    skill_area_source    TEXT,
+    archived             INTEGER NOT NULL DEFAULT 0,
+    digested_at          TEXT,
     processed_at         TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 );
 
-CREATE INDEX IF NOT EXISTS idx_items_category  ON items(category);
-CREATE INDEX IF NOT EXISTS idx_items_score     ON items(importance_score DESC);
-CREATE INDEX IF NOT EXISTS idx_items_published ON items(published_at DESC);
-CREATE INDEX IF NOT EXISTS idx_items_saved     ON items(saved) WHERE saved = 1;
-CREATE INDEX IF NOT EXISTS idx_items_url       ON items(url);
+CREATE INDEX IF NOT EXISTS idx_items_category   ON items(category);
+CREATE INDEX IF NOT EXISTS idx_items_score      ON items(importance_score DESC);
+CREATE INDEX IF NOT EXISTS idx_items_published  ON items(published_at DESC);
+CREATE INDEX IF NOT EXISTS idx_items_saved      ON items(saved) WHERE saved = 1;
+CREATE INDEX IF NOT EXISTS idx_items_url        ON items(url);
 
 -- ── LLM cache (keyed by sha256 of "title|url") ────────────────────────────
 CREATE TABLE IF NOT EXISTS llm_cache (
@@ -126,17 +146,6 @@ CREATE TABLE IF NOT EXISTS llm_daily_usage (
     provider TEXT    NOT NULL,
     requests INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (date, provider)
-);
-
--- ── Learning progress ──────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS learning_progress (
-    id           INTEGER PRIMARY KEY AUTOINCREMENT,
-    item_id      INTEGER NOT NULL UNIQUE REFERENCES items(id) ON DELETE CASCADE,
-    status       TEXT    NOT NULL DEFAULT 'not_started'
-                     CHECK (status IN ('not_started','in_progress','completed')),
-    score        INTEGER CHECK (score BETWEEN 0 AND 100),
-    started_at   TEXT,
-    completed_at TEXT
 );
 
 -- ── Chat ──────────────────────────────────────────────────────────────────
@@ -191,6 +200,28 @@ CREATE VIRTUAL TABLE IF NOT EXISTS items_fts USING fts5(
     content='items',
     content_rowid='id'
 );
+
+-- ── Learning progress & skills (Phase 4 Part B) ────────────────────────────
+CREATE TABLE IF NOT EXISTS learning_progress (
+    item_id      INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+    status       TEXT NOT NULL DEFAULT 'todo' CHECK (status IN ('todo', 'done')),
+    completed_at TEXT,
+    notes        TEXT
+);
+
+CREATE TABLE IF NOT EXISTS skills (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    name            TEXT NOT NULL,
+    normalized_name TEXT NOT NULL UNIQUE
+);
+
+CREATE TABLE IF NOT EXISTS item_skills (
+    item_id  INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    skill_id INTEGER NOT NULL REFERENCES skills(id) ON DELETE CASCADE,
+    PRIMARY KEY (item_id, skill_id)
+);
+CREATE INDEX IF NOT EXISTS idx_item_skills_skill ON item_skills(skill_id);
+CREATE INDEX IF NOT EXISTS idx_learning_status   ON learning_progress(status);
 """
 
 _SEED_CONFIG = """
@@ -224,6 +255,112 @@ async def init_db(conn: aiosqlite.Connection) -> None:
     except aiosqlite.OperationalError:
         pass  # Column already exists
 
+    for col in ("last_fetched_count", "last_new_count", "last_deduped_count", "last_filtered_count", "not_modified"):
+        try:
+            await conn.execute(f"ALTER TABLE source_health ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0")
+        except aiosqlite.OperationalError:
+            pass
+
+    # Migration: Ensure learning_progress matches Phase 4 schema (has notes column)
+    try:
+        cursor = await conn.execute("PRAGMA table_info(learning_progress)")
+        cols = {row["name"] for row in await cursor.fetchall()}
+        if cols and "notes" not in cols:
+            await conn.execute("DROP TABLE learning_progress")
+            await conn.execute("""
+                CREATE TABLE IF NOT EXISTS learning_progress (
+                    item_id      INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+                    status       TEXT NOT NULL DEFAULT 'todo' CHECK (status IN ('todo', 'done')),
+                    completed_at TEXT,
+                    notes        TEXT
+                )
+            """)
+            await conn.execute("CREATE INDEX IF NOT EXISTS idx_learning_status ON learning_progress(status)")
+    except Exception as exc:
+        logger.debug("learning_progress_migration_skipped err=%s", exc)
+
+    # Migration: Add skill_area column to items if missing
+    try:
+        await conn.execute("ALTER TABLE items ADD COLUMN skill_area TEXT")
+    except aiosqlite.OperationalError:
+        pass  # Column already exists
+    except Exception as exc:
+        logger.debug("items_skill_area_migration_skipped err=%s", exc)
+
+    try:
+        await conn.execute("CREATE INDEX IF NOT EXISTS idx_items_skill_area ON items(skill_area)")
+    except Exception:
+        pass
+
+    # Migration: Add archived column to items if missing
+    try:
+        await conn.execute("ALTER TABLE items ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")
+    except aiosqlite.OperationalError:
+        pass  # Column already exists
+    except Exception as exc:
+        logger.debug("items_archived_migration_skipped err=%s", exc)
+
+    try:
+        await conn.execute("CREATE INDEX IF NOT EXISTS idx_items_archived ON items(archived)")
+    except Exception:
+        pass
+
+    # Migration: Add digested_at column to items if missing
+    try:
+        await conn.execute("ALTER TABLE items ADD COLUMN digested_at TEXT")
+    except aiosqlite.OperationalError:
+        pass  # Column already exists
+    except Exception as exc:
+        logger.debug("items_digested_at_migration_skipped err=%s", exc)
+
+    try:
+        await conn.execute("CREATE INDEX IF NOT EXISTS idx_items_digested_at ON items(digested_at)")
+    except Exception:
+        pass
+
+    # Migration: Add skill_area_source column to items if missing
+    try:
+        await conn.execute("ALTER TABLE items ADD COLUMN skill_area_source TEXT")
+    except aiosqlite.OperationalError:
+        pass  # Column already exists
+    except Exception as exc:
+        logger.debug("items_skill_area_source_migration_skipped err=%s", exc)
+
+    # Migration: Mark existing older items archived=1
+    try:
+        cutoff = f"-{settings.max_item_age_days} days"
+        await conn.execute(
+            """
+            UPDATE items
+            SET archived = 1
+            WHERE archived = 0
+              AND published_at IS NOT NULL
+              AND datetime(published_at) < datetime('now', ?)
+            """,
+            (cutoff,),
+        )
+    except Exception as exc:
+        logger.debug("items_archive_update_skipped err=%s", exc)
+
+    # Migration: Ensure all Hacker News items have importance_score capped at hn_importance_cap (50)
+    try:
+        await conn.execute(
+            """
+            UPDATE items
+            SET importance_score = MIN(importance_score, ?)
+            WHERE source_id IN (
+                SELECT id FROM sources WHERE type = 'hackernews' OR LOWER(name) LIKE '%hacker news%'
+            )
+            OR url LIKE '%news.ycombinator.com%'
+            OR raw_item_id IN (
+                SELECT id FROM raw_items WHERE external_id LIKE 'hn:%'
+            )
+            """,
+            (settings.hn_importance_cap,),
+        )
+    except Exception as exc:
+        logger.debug("hn_importance_cap_migration_skipped err=%s", exc)
+
     # Migration: Populate FTS5 table for items missing from index
     try:
         await conn.execute("""
@@ -245,6 +382,11 @@ async def init_db(conn: aiosqlite.Connection) -> None:
     )
     await conn.commit()
     logger.info("Database initialised at %s", settings.db_path)
+
+
+def get_db_path() -> str:
+    """Return resolved absolute path to the SQLite database."""
+    return settings.db_path
 
 
 async def get_db() -> AsyncIterator[aiosqlite.Connection]:

@@ -21,6 +21,7 @@ export default function FeedPage() {
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [category, setCategory] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'uncompleted' | 'completed'>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [activeSearch, setActiveSearch] = useState<string>('');
 
@@ -37,6 +38,8 @@ export default function FeedPage() {
       } else {
         const params = new URLSearchParams();
         if (category !== 'all') params.append('category', category);
+        if (statusFilter === 'uncompleted') params.append('completed', 'false');
+        if (statusFilter === 'completed') params.append('completed', 'true');
         params.append('limit', '30');
 
         const res = await fetch(`/api/feed?${params.toString()}`);
@@ -54,7 +57,7 @@ export default function FeedPage() {
 
   useEffect(() => {
     fetchFeed();
-  }, [category, activeSearch]);
+  }, [category, activeSearch, statusFilter]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -137,22 +140,58 @@ export default function FeedPage() {
         </div>
       )}
 
-      {/* Category Filter Pills */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
-        <Filter className="w-4 h-4 text-slate-400 shrink-0 mr-1" />
-        {CATEGORIES.map((cat) => (
+      {/* Category & Status Filter Pills */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-slate-100 dark:border-slate-800/60">
+        <div className="flex items-center gap-2 overflow-x-auto scrollbar-none">
+          <Filter className="w-4 h-4 text-slate-400 shrink-0 mr-1" />
+          {CATEGORIES.map((cat) => (
+            <button
+              key={cat.id}
+              onClick={() => setCategory(cat.id)}
+              className={`px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors ${
+                category === cat.id
+                  ? 'bg-blue-600 text-white shadow-sm shadow-blue-500/20'
+                  : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+              }`}
+            >
+              {cat.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Completion status filter */}
+        <div className="flex items-center gap-1.5 self-start sm:self-auto shrink-0 bg-slate-100 dark:bg-slate-800/80 p-1 rounded-xl text-xs">
           <button
-            key={cat.id}
-            onClick={() => setCategory(cat.id)}
-            className={`px-3.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors ${
-              category === cat.id
-                ? 'bg-blue-600 text-white shadow-sm shadow-blue-500/20'
-                : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+            onClick={() => setStatusFilter('all')}
+            className={`px-2.5 py-1 rounded-lg font-medium transition-colors ${
+              statusFilter === 'all'
+                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                : 'text-slate-500 hover:text-slate-700 dark:text-slate-400'
             }`}
           >
-            {cat.label}
+            All
           </button>
-        ))}
+          <button
+            onClick={() => setStatusFilter('uncompleted')}
+            className={`px-2.5 py-1 rounded-lg font-medium transition-colors ${
+              statusFilter === 'uncompleted'
+                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                : 'text-slate-500 hover:text-slate-700 dark:text-slate-400'
+            }`}
+          >
+            To Learn
+          </button>
+          <button
+            onClick={() => setStatusFilter('completed')}
+            className={`px-2.5 py-1 rounded-lg font-medium transition-colors ${
+              statusFilter === 'completed'
+                ? 'bg-emerald-600 text-white shadow-sm'
+                : 'text-slate-500 hover:text-slate-700 dark:text-slate-400'
+            }`}
+          >
+            Done
+          </button>
+        </div>
       </div>
 
       {/* Error State */}

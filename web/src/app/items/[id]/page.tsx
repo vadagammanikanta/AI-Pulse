@@ -26,24 +26,43 @@ export default function ItemDetailPage() {
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<boolean>(false);
+  const [progress, setProgress] = useState<{ status: 'todo' | 'done'; completed_at: string | null; notes: string }>({
+    status: 'todo',
+    completed_at: null,
+    notes: '',
+  });
+  const [savingNotes, setSavingNotes] = useState<boolean>(false);
+  const [notesMessage, setNotesMessage] = useState<string>('');
 
   useEffect(() => {
     if (!id) return;
-    const fetchItem = async () => {
+    const fetchItemAndProgress = async () => {
       setLoading(true);
       try {
-        const res = await fetch(`/api/items/${id}`);
-        if (!res.ok) throw new Error('Item not found');
-        const data: ItemDetail = await res.json();
+        const [resItem, resProg] = await Promise.all([
+          fetch(`/api/items/${id}`),
+          fetch(`/api/learning/${id}/notes`),
+        ]);
+        if (!resItem.ok) throw new Error('Item not found');
+        const data: ItemDetail = await resItem.json();
         setItem(data);
         setSaved(data.saved);
+
+        if (resProg.ok) {
+          const progData = await resProg.json();
+          setProgress({
+            status: progData.status || 'todo',
+            completed_at: progData.completed_at || null,
+            notes: progData.notes || '',
+          });
+        }
       } catch (err: any) {
         setError(err.message || 'Failed to load item detail');
       } finally {
         setLoading(false);
       }
     };
-    fetchItem();
+    fetchItemAndProgress();
   }, [id]);
 
   const toggleSave = async () => {
@@ -57,6 +76,56 @@ export default function ItemDetailPage() {
     } catch (err) {
       console.error('Failed to save', err);
       setSaved(!nextSaved);
+    }
+  };
+
+  const toggleComplete = async () => {
+    if (!item) return;
+    const isDone = progress.status === 'done';
+    const nextStatus = isDone ? 'todo' : 'done';
+    setProgress((prev) => ({
+      ...prev,
+      status: nextStatus,
+      completed_at: nextStatus === 'done' ? new Date().toISOString() : null,
+    }));
+
+    try {
+      const res = await fetch(`/api/learning/${item.id}/complete`, {
+        method: isDone ? 'DELETE' : 'POST',
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setProgress((prev) => ({
+          ...prev,
+          status: data.status,
+          completed_at: data.completed_at,
+        }));
+      }
+    } catch (err) {
+      console.error('Failed to toggle complete', err);
+      setProgress((prev) => ({ ...prev, status: isDone ? 'done' : 'todo' }));
+    }
+  };
+
+  const handleSaveNotes = async () => {
+    if (!item) return;
+    setSavingNotes(true);
+    setNotesMessage('');
+    try {
+      const res = await fetch(`/api/learning/${item.id}/notes`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ notes: progress.notes }),
+      });
+      if (res.ok) {
+        setNotesMessage('Notes saved!');
+        setTimeout(() => setNotesMessage(''), 3000);
+      }
+    } catch (err) {
+      console.error('Failed to save notes', err);
+      setNotesMessage('Failed to save notes');
+    } finally {
+      setSavingNotes(false);
     }
   };
 
@@ -102,7 +171,18 @@ export default function ItemDetailPage() {
           <span>Back to Feed</span>
         </Link>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 sm:gap-3">
+          <button
+            onClick={toggleComplete}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all ${
+              progress.status === 'done'
+                ? 'bg-emerald-600 border-emerald-500 text-white shadow-sm'
+                : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600'
+            }`}
+          >
+            <CheckCircle2 className={`w-4 h-4 ${progress.status === 'done' ? 'fill-current text-white' : ''}`} />
+            <span>{progress.status === 'done' ? 'Completed' : 'Mark Done'}</span>
+          </button>
           <ImportanceBadge score={item.importance_score} />
           <button
             onClick={toggleSave}
@@ -234,8 +314,8 @@ export default function ItemDetailPage() {
             )}
           </div>
 
-          {/* Paper module: key_idea + read_for + prerequisite_concepts */}
-          {(learning_module as any).module_type === 'paper' ? (
+          {/* Paper / Reading Note vs Grounded Tutorial */}
+          {(learning_module as any).module_type === 'paper' || (learning_module as any).module_type === 'reading_note' ? (
             <div className="space-y-5">
               {(learning_module as any).key_idea && (
                 <div className="space-y-2">
@@ -278,9 +358,56 @@ export default function ItemDetailPage() {
               )}
             </div>
           ) : (
-            /* Tutorial module: tutorial_5min + practice_task + challenge */
+            /* Grounded Tutorial module */
             <div className="space-y-5">
-              {(learning_module as any).tutorial_5min && (
+              {/* Badge & Notice */}
+              <div className="bg-blue-950/40 border border-blue-800/60 rounded-2xl p-4 flex flex-wrap items-center justify-between text-xs text-blue-300 gap-2 mb-4">
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold text-white">Based on official release notes / README</span>
+                  <a href={item.url} target="_blank" rel="noopener noreferrer" className="underline inline-flex items-center gap-1 text-blue-400 hover:text-blue-200">
+                    (source link <ExternalLink className="w-3 h-3" />)
+                  </a>
+                </div>
+                <span className="text-slate-400">AI-generated hands-on guide; verify commands before running.</span>
+              </div>
+
+              {/* Grounded steps */}
+              {(learning_module as any).steps && (learning_module as any).steps.length > 0 ? (
+                <div className="space-y-4">
+                  <h3 className="text-sm font-bold text-slate-200 uppercase tracking-wider flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                    <span>Step-by-Step Grounded Guide</span>
+                  </h3>
+                  <div className="space-y-3">
+                    {(learning_module as any).steps.map((step: any, idx: number) => (
+                      <div key={idx} className="bg-slate-900/90 rounded-2xl p-5 border border-slate-800 space-y-3 text-sm">
+                        <div className="flex items-start gap-3">
+                          <span className="w-6 h-6 rounded-full bg-blue-500/20 text-blue-400 font-bold text-xs flex items-center justify-center shrink-0 mt-0.5 border border-blue-500/30">
+                            {idx + 1}
+                          </span>
+                          <div className="space-y-2 flex-1">
+                            <p className="font-medium text-slate-100">{step.instruction}</p>
+                            {step.code_or_command && (
+                              <pre className="bg-slate-950 p-3 rounded-xl font-mono text-xs text-emerald-300 overflow-x-auto border border-slate-800">
+                                <code>{step.code_or_command}</code>
+                              </pre>
+                            )}
+                            {step.explanation && (
+                              <p className="text-xs text-slate-400 leading-relaxed">{step.explanation}</p>
+                            )}
+                            {step.evidence_quote && (
+                              <div className="text-[11px] text-slate-400 bg-slate-950/60 p-2.5 rounded-lg border border-slate-800/80 italic">
+                                <span className="text-blue-400 font-semibold not-italic mr-1">Source Quote:</span>
+                                "{step.evidence_quote}"
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : (learning_module as any).tutorial_5min && (
                 <div className="space-y-3">
                   <h3 className="text-sm font-bold text-slate-200 uppercase tracking-wider flex items-center gap-2">
                     <CheckCircle2 className="w-4 h-4 text-emerald-400" />
@@ -329,6 +456,40 @@ export default function ItemDetailPage() {
           )}
         </div>
       )}
+
+      {/* Personal Learning Notes */}
+      <div className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3 shadow-sm">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <BookOpen className="w-5 h-5 text-blue-500" />
+            <h3 className="text-base font-bold text-slate-900 dark:text-white">Personal Learning Notes</h3>
+          </div>
+          {notesMessage && (
+            <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
+              {notesMessage}
+            </span>
+          )}
+        </div>
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          Capture key takeaways, test prompts, commands, or next steps for your curriculum.
+        </p>
+        <textarea
+          value={progress.notes}
+          onChange={(e) => setProgress((prev) => ({ ...prev, notes: e.target.value }))}
+          rows={4}
+          placeholder="Write your notes or key learnings here..."
+          className="w-full p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 font-sans"
+        />
+        <div className="flex justify-end">
+          <button
+            onClick={handleSaveNotes}
+            disabled={savingNotes}
+            className="px-4 py-2 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-500 text-white transition-colors disabled:opacity-50 shadow-sm"
+          >
+            {savingNotes ? 'Saving...' : 'Save Notes'}
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

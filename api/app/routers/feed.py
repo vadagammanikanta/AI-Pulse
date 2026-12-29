@@ -7,7 +7,7 @@ import aiosqlite
 
 from app.database import get_db
 from app.dependencies import verify_api_key
-from app.pipeline.ranker import compute_feed_score
+from app.pipeline.ranker import compute_feed_score, is_hn_source
 from app.schemas.item import FeedItem
 
 router = APIRouter(prefix="/feed", dependencies=[Depends(verify_api_key)])
@@ -21,6 +21,8 @@ async def get_feed(
     ),
     min_score: int = Query(default=0, ge=0, le=100),
     saved: bool | None = Query(default=None, description="Filter by saved status"),
+    completed: bool | None = Query(default=None, description="Filter by completion status"),
+    include_archived: bool = Query(default=False, description="Include archived items older than max age"),
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     db: aiosqlite.Connection = Depends(get_db),
@@ -33,6 +35,9 @@ async def get_feed(
     conditions = ["1=1"]
     params: list = []
 
+    if not include_archived:
+        conditions.append("(i.archived = 0 OR i.archived IS NULL)")
+
     if category:
         conditions.append("i.category = ?")
         params.append(category)
@@ -42,13 +47,22 @@ async def get_feed(
     if saved is not None:
         conditions.append("i.saved = ?")
         params.append(1 if saved else 0)
+    if completed is not None:
+        if completed:
+            conditions.append("lp.status = 'done'")
+        else:
+            conditions.append("(lp.status IS NULL OR lp.status != 'done')")
 
     where = " AND ".join(conditions)
 
     query = f"""
-        SELECT i.*, s.name AS source_name
+        SELECT i.*, s.name AS source_name, s.type AS source_type,
+               ri.external_id,
+               (CASE WHEN lp.status = 'done' THEN 1 ELSE 0 END) AS is_completed
         FROM items i
         JOIN sources s ON i.source_id = s.id
+        LEFT JOIN raw_items ri ON i.raw_item_id = ri.id
+        LEFT JOIN learning_progress lp ON i.id = lp.item_id
         WHERE {where}
     """
 
@@ -61,7 +75,14 @@ async def get_feed(
 
     for r in rows:
         item = FeedItem.from_row(r)
-        text_for_kws = f"{item.title} {item.what_is_new or ''} {item.why_it_matters or ''}"
+        # Interest-keyword matching for ranking uses the title only
+        text_for_kws = item.title
+        is_hn = is_hn_source(
+            source_name=r["source_name"],
+            source_type=r["source_type"],
+            url=item.url,
+            external_id=r["external_id"],
+        )
         
         feed_score, matched_kws = compute_feed_score(
             importance_score=item.importance_score,
@@ -69,6 +90,7 @@ async def get_feed(
             text_for_keywords=text_for_kws,
             published_at_str=item.published_at,
             now_dt=now_dt,
+            is_hn=is_hn,
         )
         item.feed_score = feed_score
         item.matched_keywords = matched_kws

@@ -21,6 +21,25 @@ os.environ.setdefault("GEMINI_API_KEY", "")
 os.environ.setdefault("LLM_PROVIDER_ORDER", '["ollama"]')  # valid JSON array for pydantic-settings
 
 
+@pytest.fixture(autouse=True)
+def block_external_network(monkeypatch):
+    """
+    Block all external network connections during pytest execution.
+    Only allows local/loopback connections or memory streams.
+    """
+    import socket
+    old_connect = socket.socket.connect
+
+    def guarded_connect(self, address):
+        host = address[0] if isinstance(address, tuple) else address
+        if host not in ("127.0.0.1", "localhost", "::1"):
+            raise RuntimeError(f"External network access blocked during tests: {address}")
+        return old_connect(self, address)
+
+    monkeypatch.setattr(socket.socket, "connect", guarded_connect)
+
+
+
 @pytest.fixture
 async def db(tmp_path: Path):
     """Isolated in-file SQLite database per test."""

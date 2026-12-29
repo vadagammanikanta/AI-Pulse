@@ -92,4 +92,5 @@ async def test_validation_failure_sets_failed_prompt_version_after_3_attempts(tm
             row = await cur.fetchone()
             assert row["status"] == "failed"
             assert row["attempts"] == 3
-            assert row["failed_prompt_version"] == "v2.2"
+            from app.ai.prompts import PROMPT_VERSION
+            assert row["failed_prompt_version"] == PROMPT_VERSION

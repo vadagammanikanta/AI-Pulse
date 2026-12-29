@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Activity, Bookmark, Sun, Moon, Sparkles } from 'lucide-react';
+import { Activity, Bookmark, Sun, Moon, Sparkles, GraduationCap, Server } from 'lucide-react';
 
 export const Navbar: React.FC = () => {
   const pathname = usePathname();
@@ -58,7 +58,19 @@ export const Navbar: React.FC = () => {
             }`}
           >
             <Sparkles className="w-4 h-4" />
-            <span>Intelligence Feed</span>
+            <span>Feed</span>
+          </Link>
+
+          <Link
+            href="/learning"
+            className={`px-3 py-2 rounded-lg text-sm font-medium transition-colors flex items-center gap-1.5 ${
+              pathname.startsWith('/learning')
+                ? 'bg-slate-100 dark:bg-slate-800 text-blue-600 dark:text-blue-400'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800/50'
+            }`}
+          >
+            <GraduationCap className="w-4 h-4" />
+            <span>My Learning</span>
           </Link>
 
           <Link
@@ -71,6 +83,18 @@ export const Navbar: React.FC = () => {
           >
             <Bookmark className="w-4 h-4" />
             <span>Saved</span>
+          </Link>
+
+          <Link
+            href="/status"
+            className={`px-3 py-2 rounded-lg text-sm font-medium transition-colors flex items-center gap-1.5 ${
+              pathname.startsWith('/status')
+                ? 'bg-slate-100 dark:bg-slate-800 text-blue-600 dark:text-blue-400'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800/50'
+            }`}
+          >
+            <Server className="w-4 h-4" />
+            <span>Status</span>
           </Link>
 
           <button

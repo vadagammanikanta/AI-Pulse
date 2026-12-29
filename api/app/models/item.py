@@ -62,6 +62,7 @@ class RawItem:
     # Joined fields (not always present)
     source_name: str | None = None
     source_weight: int | None = None
+    source_type: str | None = None
 
     @classmethod
     def from_row(cls, row) -> "RawItem":
@@ -81,8 +82,9 @@ class RawItem:
             error_message=row["error_message"],
             failed_prompt_version=row["failed_prompt_version"] if "failed_prompt_version" in keys else None,
             attempts=row["attempts"] if "attempts" in keys else 0,
-            source_name=row["name"] if "name" in keys else None,
+            source_name=row["name"] if "name" in keys else (row["source_name"] if "source_name" in keys else None),
             source_weight=row["source_weight"] if "source_weight" in keys else None,
+            source_type=row["type"] if "type" in keys else (row["source_type"] if "source_type" in keys else None),
         )
 
 

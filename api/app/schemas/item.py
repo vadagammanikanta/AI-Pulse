@@ -11,36 +11,52 @@ from pydantic import BaseModel, Field, model_validator
 # LLM output schema  (validated per-item from LLM JSON)
 # ---------------------------------------------------------------------------
 
-class PaperLearningModule(BaseModel):
-    """Learning module for academic papers (category='paper').
-    No numbered steps, section references, demos, scripts, repos, or filenames.
-    All content must be derivable from the title and excerpt alone.
-    """
-    module_type: Literal["paper"] = "paper"
-    key_idea: str | None = Field(default=None, description="Core contribution in 1-2 sentences, attributed to authors.")
-    read_for: str | None = Field(default=None, description="What to look for while reading (method, eval, claims).")
-    prerequisite_concepts: list[str] | None = Field(default=None, description="2-4 concepts needed to understand the paper.")
-    skill_gained: str | None = Field(default=None, description="Skill gained from understanding this paper, 3-6 words.")
-    next_topic: str | None = Field(default=None, description="Logical follow-up topic or paper to read next.")
+class GroundedTutorialStep(BaseModel):
+    instruction: str = Field(..., description="Actionable instruction step.")
+    code_or_command: str | None = Field(default=None, description="Code snippet or CLI command if applicable.")
+    explanation: str | None = Field(default=None, description="Brief explanation of how this step works.")
+    evidence_quote: str = Field(..., description="Verbatim 5-25 word quote from source text proving this step.")
 
 
-class TutorialLearningModule(BaseModel):
-    """Learning module for non-paper items (tools, news, models, APIs, companies).
-    Restrict tutorial_5min to concepts and actions possible from the excerpt only.
-    """
+class GroundedTutorialLearningModule(BaseModel):
+    """Grounded learning module for tool release notes / docs (category='tool')."""
     module_type: Literal["tutorial"] = "tutorial"
-    tutorial_5min: str | None = Field(default=None, description="2-5 step tutorial restricted to excerpt content.")
-    practice_task: str | None = Field(default=None, description="Specific hands-on task or null.")
-    challenge: str | None = Field(default=None, description="Harder extension or null.")
-    skill_gained: str | None = Field(default=None, description="Skill name, 3-6 words.")
+    steps: list[GroundedTutorialStep] = Field(default_factory=list, description="Grounded tutorial steps.")
+    tutorial_5min: str | None = Field(default=None, description="Legacy 5-min tutorial field or excerpt guide.")
+    practice_task: str | None = Field(default=None, description="Hands-on practice task.")
+    challenge: str | None = Field(default=None, description="Harder variation task.")
+    skill_gained: str | None = Field(default=None, description="Skill gained, 3-6 words.")
     next_topic: str | None = Field(default=None, description="Logical follow-up topic.")
 
 
-# Legacy alias kept for backward compat (DB rows stored pre-schema change)
-LearningModule = TutorialLearningModule
+class PaperLearningModule(BaseModel):
+    """Reading note module for academic papers and items without primary source text."""
+    module_type: Literal["paper", "reading_note"] = "reading_note"
+    key_idea: str | None = Field(default=None, description="Core contribution in 1-2 sentences, attributed.")
+    read_for: str | None = Field(default=None, description="What to look for while reading.")
+    prerequisite_concepts: list[str] | None = Field(default=None, description="Prerequisite concepts.")
+    skill_gained: str | None = Field(default=None, description="Skill gained, 3-6 words.")
+    next_topic: str | None = Field(default=None, description="Logical follow-up topic.")
+
+
+ReadingNoteLearningModule = PaperLearningModule
+
+
+class LegacyTutorialLearningModule(BaseModel):
+    """Legacy tutorial schema kept for backwards compat with older DB rows."""
+    module_type: Literal["tutorial"] = "tutorial"
+    tutorial_5min: str | None = Field(default=None)
+    practice_task: str | None = Field(default=None)
+    challenge: str | None = Field(default=None)
+    skill_gained: str | None = Field(default=None)
+    next_topic: str | None = Field(default=None)
+
+
+TutorialLearningModule = GroundedTutorialLearningModule
+LearningModule = GroundedTutorialLearningModule
 
 AnyLearningModule = Annotated[
-    PaperLearningModule | TutorialLearningModule,
+    PaperLearningModule | GroundedTutorialLearningModule | LegacyTutorialLearningModule,
     Field(discriminator="module_type"),
 ]
 
@@ -54,7 +70,7 @@ class ItemAIOutput(BaseModel):
     category: Literal["news", "model", "tool", "api", "paper", "company"]
     importance_score: int = Field(..., ge=0, le=100)
     importance_reason: str = Field(..., min_length=1)
-    learning_module: PaperLearningModule | TutorialLearningModule | None = None
+    learning_module: PaperLearningModule | GroundedTutorialLearningModule | LegacyTutorialLearningModule | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -64,11 +80,13 @@ class ItemAIOutput(BaseModel):
         if isinstance(wsc, str):
             values["who_should_care"] = [s.strip() for s in wsc.split(",") if s.strip()]
 
-        # Inject module_type into learning_module so Pydantic can discriminate.
-        # Currently all items use paper reading-note schema until docs text is fetched.
+        # Inject module_type into learning_module if missing
         lm = values.get("learning_module")
         if isinstance(lm, dict) and "module_type" not in lm:
-            lm["module_type"] = "paper"
+            if "steps" in lm:
+                lm["module_type"] = "tutorial"
+            else:
+                lm["module_type"] = "reading_note"
             values["learning_module"] = lm
         return values
 
@@ -95,6 +113,9 @@ class FeedItem(BaseModel):
     feed_score: float = 0.0
     matched_keywords: list[str] = Field(default_factory=list)
     match_type: Literal["keyword", "semantic", "hybrid"] | None = None
+    is_completed: bool = False
+    skill_area: str | None = None
+    archived: bool = False
 
     @classmethod
     def from_row(cls, row) -> "FeedItem":
@@ -115,6 +136,9 @@ class FeedItem(BaseModel):
             source_name=row["source_name"] if "source_name" in row.keys() else None,
             feed_score=float(row["feed_score"]) if "feed_score" in row.keys() and row["feed_score"] is not None else 0.0,
             matched_keywords=_parse_json_list(row["matched_keywords_json"]) if "matched_keywords_json" in row.keys() else [],
+            is_completed=bool(row["is_completed"]) if "is_completed" in row.keys() and row["is_completed"] else False,
+            skill_area=row["skill_area"] if "skill_area" in row.keys() else None,
+            archived=bool(row["archived"]) if "archived" in row.keys() and row["archived"] is not None else False,
         )
 
 

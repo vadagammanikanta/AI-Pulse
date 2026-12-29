@@ -26,6 +26,7 @@ from app.routers.admin import router as admin_router
 from app.routers.feed import router as feed_router
 from app.routers.items import router as items_router
 from app.routers.items import saved_router
+from app.routers.learning import router as learning_router
 from app.routers.search import router as search_router
 from app.scheduler import start_scheduler, stop_scheduler
 
@@ -56,11 +57,17 @@ async def lifespan(app: FastAPI):
         await conn.execute("PRAGMA foreign_keys = ON")
         await init_db(conn)
 
+    # Acquire API process file lock so restore/destructive tasks can detect running API
+    from app.locks import ProcessFileLock
+    api_lock = ProcessFileLock("data/api.lock")
+    api_lock.acquire()
+
     start_scheduler()
     logger.info("startup db=%s scheduler=running", db_path)
     yield
     # ── Shutdown ──
     stop_scheduler()
+    api_lock.release()
     logger.info("shutdown scheduler=stopped")
 
 
@@ -83,7 +90,7 @@ app.add_middleware(
     # Only allow localhost in dev; Next.js server-side proxy never uses CORS
     allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
     allow_credentials=False,
-    allow_methods=["GET", "POST", "DELETE", "PATCH"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH"],
     allow_headers=["X-API-Key", "Content-Type"],
 )
 
@@ -91,6 +98,7 @@ app.add_middleware(
 app.include_router(feed_router)
 app.include_router(items_router)
 app.include_router(saved_router)
+app.include_router(learning_router)
 app.include_router(search_router)
 app.include_router(admin_router)
 

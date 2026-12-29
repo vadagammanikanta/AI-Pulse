@@ -9,6 +9,9 @@
 *.db-shm
 /data/
 /api/data/
+/data/backups/
+/api/data/backups/
+backups/
 
 # Python
 __pycache__/

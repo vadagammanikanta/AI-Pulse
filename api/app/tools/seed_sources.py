@@ -41,6 +41,27 @@ SOURCES = [
         "feed_url": "https://huggingface.co/blog/feed.xml",
         "source_weight": 25,
     },
+    {
+        "name": "GitHub AI Releases",
+        "type": "github",
+        "url": "https://github.com/vllm-project/vllm",
+        "feed_url": None,
+        "source_weight": 30,
+    },
+    {
+        "name": "Hugging Face Daily Papers",
+        "type": "huggingface",
+        "url": "https://huggingface.co/papers",
+        "feed_url": None,
+        "source_weight": 25,
+    },
+    {
+        "name": "Hacker News AI",
+        "type": "api",
+        "url": "https://news.ycombinator.com",
+        "feed_url": None,
+        "source_weight": 20,
+    },
 ]
 
 

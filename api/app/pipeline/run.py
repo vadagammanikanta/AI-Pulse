@@ -50,8 +50,20 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 def _get_ingester(source: Source):
-    if source.type == "rss":
+    from app.ingestion.github import GitHubReleaseIngester
+    from app.ingestion.huggingface import HFDailyPapersIngester
+    from app.ingestion.hackernews import HackerNewsIngester
+    from app.ingestion.rss import RSSIngester
+
+    stype = source.type.lower()
+    if stype in ("rss", "blog", "arxiv"):
         return RSSIngester(source)
+    elif stype == "github":
+        return GitHubReleaseIngester(source)
+    elif stype == "huggingface":
+        return HFDailyPapersIngester(source)
+    elif stype in ("hackernews", "api"):
+        return HackerNewsIngester(source)
     raise NotImplementedError(f"Ingester not implemented for type: {source.type!r}")
 
 
@@ -113,20 +125,24 @@ async def _get_scoreable_items(db: aiosqlite.Connection) -> list[RawItem]:
     from app.ai.prompts import PROMPT_VERSION
     days = settings.prompt_reprocess_window_days
     cutoff = f"-{days} days"
+    max_age_cutoff = f"-{settings.max_item_age_days} days"
     async with db.execute(
         """
-        SELECT ri.*, s.name, s.source_weight
+        SELECT ri.*, s.name, s.type AS source_type, s.source_weight
         FROM raw_items ri
         JOIN sources s ON ri.source_id = s.id
-        WHERE ri.status = 'pending'
-           OR (
-               ri.status = 'failed'
-               AND (ri.failed_prompt_version IS NULL OR ri.failed_prompt_version != ?)
-               AND ri.ingested_at >= datetime('now', ?)
-           )
+        WHERE (
+            ri.status = 'pending'
+            OR (
+                ri.status = 'failed'
+                AND (ri.failed_prompt_version IS NULL OR ri.failed_prompt_version != ?)
+                AND ri.ingested_at >= datetime('now', ?)
+            )
+        )
+        AND (ri.published_at IS NULL OR datetime(ri.published_at) >= datetime('now', ?))
         ORDER BY ri.ingested_at DESC
         """,
-        (PROMPT_VERSION, cutoff),
+        (PROMPT_VERSION, cutoff, max_age_cutoff),
     ) as cur:
         rows = await cur.fetchall()
     return [RawItem.from_row(r) for r in rows]
@@ -215,9 +231,16 @@ async def _insert_item(
     db: aiosqlite.Connection,
     validator_result: str = "skipped",
 ) -> int:
-    from app.pipeline.ranker import apply_arxiv_rule
-    category, importance_score = apply_arxiv_rule(
-        raw.url, raw.source_name, raw.title, raw.excerpt, output.category, output.importance_score
+    from app.pipeline.ranker import apply_category_and_score_rules
+    category, importance_score = apply_category_and_score_rules(
+        raw.url,
+        raw.source_name,
+        getattr(raw, "source_type", None),
+        raw.title,
+        raw.excerpt,
+        output.category,
+        output.importance_score,
+        external_id=getattr(raw, "external_id", None),
     )
 
     async with db.execute(
@@ -362,30 +385,97 @@ async def run_pipeline(db: aiosqlite.Connection | None = None) -> dict:
             logger.warning("pipeline_no_sources — add sources via seed_sources")
 
         for source in sources:
+            from app.pipeline.source_health import record_source_success, record_source_failure
             try:
                 ingester = _get_ingester(source)
                 raw_items = await ingester.fetch()
             except Exception as exc:
                 logger.error("ingest_error source=%r err=%s", source.name, exc)
+                await record_source_failure(source, str(exc), db)
                 continue
+
+            src_new = 0
+            src_deduped = 0
 
             # ── Step 4: Dedup new items immediately after fetch ───────────────
             for ri in raw_items:
                 row_id = await _upsert_raw_item(ri, source, db)
                 if row_id is None:
+                    src_deduped += 1
                     continue  # already existed (exact id match)
 
                 stats["ingested"] += 1
+                src_new += 1
+
+                # Skip raw items older than MAX_ITEM_AGE_DAYS (no LLM calls)
+                is_stale = False
+                if ri.published_at:
+                    try:
+                        clean_pub = ri.published_at.replace("Z", "+00:00")
+                        pub_dt = datetime.fromisoformat(clean_pub)
+                        if pub_dt.tzinfo is None:
+                            pub_dt = pub_dt.replace(tzinfo=timezone.utc)
+                        age_days = (datetime.now(timezone.utc) - pub_dt).total_seconds() / 86400.0
+                        if age_days > settings.max_item_age_days:
+                            is_stale = True
+                    except Exception:
+                        pass
+
+                if is_stale:
+                    await _mark_raw_item(row_id, "skipped", db)
+                    stats["skipped"] += 1
+                    filtered_log.append({
+                        "url": ri.url,
+                        "title": ri.title,
+                        "source": source.name,
+                        "reason": f"older than max_item_age_days ({settings.max_item_age_days}d)",
+                    })
+                    continue
 
                 dup = await is_duplicate(ri.url, ri.title, source.id, db)
                 if dup:
                     await _mark_raw_item(row_id, "duplicate", db)
                     stats["deduped"] += 1
+                    src_deduped += 1
 
-            await db.execute(
-                "UPDATE sources SET last_fetched_at = datetime('now') WHERE id = ?",
-                (source.id,),
-            )
+            is_304 = getattr(ingester, "is_not_modified", False)
+            if is_304:
+                await record_source_success(source.id, 0, db, 0, 0, 0, not_modified=True)
+                logger.info("source_not_modified source=%r (304)", source.name)
+            elif raw_items:
+                await record_source_success(source.id, len(raw_items), db, src_new, src_deduped, 0, not_modified=False)
+            else:
+                await record_source_failure(source, "Zero items fetched", db)
+
+            # Persist ETag and Last-Modified into sources.config_json if returned
+            try:
+                cfg = json.loads(source.config_json or "{}") if isinstance(source.config_json, str) else (source.config_json or {})
+                cfg_changed = False
+                new_etag = getattr(ingester, "etag", None)
+                new_modified = getattr(ingester, "last_modified", None)
+                if new_etag and new_etag != cfg.get("etag"):
+                    cfg["etag"] = new_etag
+                    cfg_changed = True
+                if new_modified and new_modified != cfg.get("last_modified"):
+                    cfg["last_modified"] = new_modified
+                    cfg_changed = True
+
+                if cfg_changed:
+                    await db.execute(
+                        "UPDATE sources SET config_json = ?, last_fetched_at = datetime('now') WHERE id = ?",
+                        (json.dumps(cfg), source.id),
+                    )
+                else:
+                    await db.execute(
+                        "UPDATE sources SET last_fetched_at = datetime('now') WHERE id = ?",
+                        (source.id,),
+                    )
+            except Exception as exc:
+                logger.debug("source_config_persist_failed err=%s", exc)
+                await db.execute(
+                    "UPDATE sources SET last_fetched_at = datetime('now') WHERE id = ?",
+                    (source.id,),
+                )
             await db.commit()
 
         # ── Step 5: Pre-score (pending + failed from previous runs) ───────────
@@ -455,9 +545,21 @@ async def run_pipeline(db: aiosqlite.Connection | None = None) -> dict:
         for item in items_to_summarize:
             await _mark_raw_item(item.id, "processing", db)
 
-        ai_results = await summarize_items(items_to_summarize, db)
+        from app.ingestion.primary_fetcher import fetch_primary_text
+        primary_texts: dict[int, str] = {}
+        for item in items_to_summarize:
+            if getattr(item, "source_type", None) == "github" or "release" in item.url.lower() or "github.com" in item.url.lower():
+                p_text = await fetch_primary_text(item.url)
+                if p_text:
+                    primary_texts[item.id] = p_text
+
+        ai_results = await summarize_items(items_to_summarize, db, primary_texts=primary_texts)
 
         # ── Step 8-9: Embed + store ───────────────────────────────────────────
+        from app.ai.llm_router import _retry_single, get_providers
+        from app.ai.validator import sanitize_item_output
+        providers = get_providers()
+
         for item in items_to_summarize:
             if item.id not in ai_results:
                 await _mark_provider_exhausted(item.id, db, "Provider exhaustion")
@@ -465,8 +567,15 @@ async def run_pipeline(db: aiosqlite.Connection | None = None) -> dict:
                 continue
 
             output = ai_results[item.id]
-            from app.ai.validator import sanitize_item_output
-            output, vr = sanitize_item_output(output, item.title, item.excerpt)
+            p_text = primary_texts.get(item.id)
+            output, vr = sanitize_item_output(output, item.title, item.excerpt, primary_text=p_text)
+
+            # Fallback to reading note if tutorial validation failed
+            if vr == "nulled" and p_text:
+                logger.warning("tutorial_grounding_failed item_id=%d — falling back to reading_note", item.id)
+                fallback_out = await _retry_single(item, providers, db, primary_text=None)
+                if fallback_out:
+                    output, vr = sanitize_item_output(fallback_out, item.title, item.excerpt, primary_text=None)
 
             embed_text_input = f"{item.title}. {output.what_is_new}"
             try:
@@ -476,7 +585,26 @@ async def run_pipeline(db: aiosqlite.Connection | None = None) -> dict:
                 await _mark_raw_item(item.id, "failed", db)
                 continue
 
-            await _insert_item(item, output, embedding, db, validator_result=vr)
+            new_item_id = await _insert_item(item, output, embedding, db, validator_result=vr)
+            if new_item_id:
+                try:
+                    from app.learning.skills import extract_and_link_skills_for_item
+                    from app.learning.skill_classifier import classify_and_assign_skill_areas
+                    raw_skill = ""
+                    if output.learning_module:
+                        await extract_and_link_skills_for_item(new_item_id, output.learning_module.model_dump(), db)
+                        lm_dict = output.learning_module.model_dump() if hasattr(output.learning_module, "model_dump") else output.learning_module
+                        raw_skill = lm_dict.get("skill_gained", "") if isinstance(lm_dict, dict) else ""
+                    await classify_and_assign_skill_areas([{
+                        "id": new_item_id,
+                        "title": item.title,
+                        "category": output.category,
+                        "skill_area": None,
+                        "skill_gained": raw_skill,
+                    }], db)
+                except Exception as exc:
+                    logger.debug("skill_link_error item_id=%d err=%s", new_item_id, exc)
+
             await _mark_raw_item(item.id, "processed", db)
             stats["processed"] += 1
             logger.info(

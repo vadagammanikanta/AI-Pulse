@@ -8,6 +8,8 @@
 *.db-wal
 *.db-shm
 data/
+backups/
+data/backups/
 
 # Python
 __pycache__/

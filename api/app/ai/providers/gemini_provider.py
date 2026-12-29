@@ -44,7 +44,8 @@ class GeminiProvider(BaseLLMProvider):
         return self._daily
 
     async def complete(self, prompt: str) -> tuple[str, int, int]:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self._model_name}:generateContent?key={self._api_key}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self._model_name}:generateContent"
+        headers = {"x-goog-api-key": self._api_key}
         payload = {
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {
@@ -54,7 +55,7 @@ class GeminiProvider(BaseLLMProvider):
         }
         try:
             async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-                resp = await client.post(url, json=payload)
+                resp = await client.post(url, headers=headers, json=payload)
 
             if resp.status_code == 429:
                 raise ProviderRateLimitError(f"Gemini 429 quota: {resp.text}")

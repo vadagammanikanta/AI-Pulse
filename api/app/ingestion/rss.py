@@ -14,7 +14,9 @@ from email.utils import parsedate_to_datetime
 
 import feedparser
 
+from app.config import settings
 from app.ingestion.base import BaseIngester, IngestedItem
+from app.ingestion.utils import can_fetch_url
 from app.models.item import Source
 
 logger = logging.getLogger(__name__)
@@ -84,15 +86,66 @@ def _get_external_id(entry: feedparser.FeedParserDict) -> str:
 
 
 class RSSIngester(BaseIngester):
+    def __init__(self, source: Source) -> None:
+        super().__init__(source)
+        self.is_not_modified: bool = False
+        self.etag: str | None = None
+        self.last_modified: str | None = None
+
     async def fetch(self) -> list[IngestedItem]:
         feed_url = self.source.feed_url or self.source.url
         logger.info("rss_fetch source=%r url=%r", self.source.name, feed_url)
 
+        if not can_fetch_url(feed_url):
+            logger.warning("rss_robots_disallowed source=%r url=%r", self.source.name, feed_url)
+            return []
+
+        import json
+        import httpx
+        from app.ingestion.utils import make_http_headers
+        cfg = json.loads(self.source.config_json or "{}") if isinstance(self.source.config_json, str) else (self.source.config_json or {})
+        etag = cfg.get("etag")
+        modified = cfg.get("last_modified")
+
+        headers = make_http_headers(etag=etag, last_modified=modified)
+        feed_content: str | bytes = feed_url
+
         try:
-            feed = await asyncio.to_thread(feedparser.parse, feed_url)
+            async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+                resp = await client.get(feed_url, headers=headers)
+                if resp.status_code == 304:
+                    self.is_not_modified = True
+                    logger.info("rss_not_modified source=%r (304)", self.source.name)
+                    return []
+                if resp.status_code == 200:
+                    feed_content = resp.text
+                    self.etag = resp.headers.get("etag")
+                    self.last_modified = resp.headers.get("last-modified")
+        except Exception as exc:
+            logger.debug("rss_httpx_fetch_fallback source=%r err=%s", self.source.name, exc)
+            feed_content = feed_url
+
+        try:
+            feed = await asyncio.to_thread(
+                feedparser.parse,
+                feed_content,
+                etag=etag,
+                modified=modified,
+                agent=settings.user_agent,
+            )
         except Exception as exc:
             logger.error("rss_parse_error source=%r err=%s", self.source.name, exc)
             return []
+
+        if getattr(feed, "status", None) == 304:
+            self.is_not_modified = True
+            logger.info("rss_not_modified source=%r (304)", self.source.name)
+            return []
+
+        if not self.etag:
+            self.etag = getattr(feed, "etag", None)
+        if not self.last_modified:
+            self.last_modified = getattr(feed, "modified", None)
 
         if feed.bozo and not feed.entries:
             logger.warning(

@@ -14,8 +14,9 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def _make_hash(title: str, url: str, prompt_version: str, model: str) -> str:
-    key = f"{title.strip().lower()}|{url.strip().lower()}|{prompt_version.strip()}|{model.strip().lower()}"
+def _make_hash(title: str, url: str, prompt_version: str, model: str, primary_text: str | None = None) -> str:
+    p_hash = hashlib.sha256(primary_text.encode()).hexdigest()[:16] if primary_text else ""
+    key = f"{title.strip().lower()}|{url.strip().lower()}|{prompt_version.strip()}|{model.strip().lower()}|{p_hash}"
     return hashlib.sha256(key.encode()).hexdigest()
 
 
@@ -25,9 +26,10 @@ async def get_cached(
     prompt_version: str,
     model: str,
     db: "aiosqlite.Connection",
+    primary_text: str | None = None,
 ) -> ItemAIOutput | None:
     """Return a cached ItemAIOutput for the specific prompt_version and model, or None on miss."""
-    h = _make_hash(title, url, prompt_version, model)
+    h = _make_hash(title, url, prompt_version, model, primary_text=primary_text)
     async with db.execute(
         "SELECT output_json FROM llm_cache WHERE content_hash = ?",
         (h,),
@@ -57,9 +59,10 @@ async def store_cached(
     prompt_tokens: int,
     completion_tokens: int,
     db: "aiosqlite.Connection",
+    primary_text: str | None = None,
 ) -> None:
     """Persist a successful ItemAIOutput to the LLM cache keyed by title, url, prompt_version, and model."""
-    h = _make_hash(title, url, prompt_version, model)
+    h = _make_hash(title, url, prompt_version, model, primary_text=primary_text)
     output_json = output.model_dump_json()
     await db.execute(
         """

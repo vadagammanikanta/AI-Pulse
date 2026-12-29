@@ -67,14 +67,25 @@ class SecretMaskingFilter(logging.Filter):
                         _mask_value(a, self._patterns) for a in record.args
                     )
 
+            # Mask in exc_text if already rendered
+            if record.exc_text and isinstance(record.exc_text, str):
+                for pattern, replacement in self._patterns:
+                    record.exc_text = pattern.sub(replacement, record.exc_text)
+
         return True  # always emit — we only mutate, never suppress
 
 
 def _mask_value(value: object, patterns: list[tuple[re.Pattern, str]]) -> object:
-    """Apply all masking patterns to a single log argument if it's a string."""
+    """Apply all masking patterns to a single log argument (string or exception)."""
     if isinstance(value, str):
         for pattern, replacement in patterns:
             value = pattern.sub(replacement, value)
+        return value
+    elif isinstance(value, BaseException):
+        val_str = str(value)
+        for pattern, replacement in patterns:
+            val_str = pattern.sub(replacement, val_str)
+        return val_str
     return value
 
 
@@ -106,6 +117,10 @@ def configure_logging(level: str = "INFO") -> None:
             "%(asctime)s %(levelname)s %(name)s %(message)s"
         ))
         root.addHandler(handler)
+
+    # Set httpx and httpcore loggers to WARNING so request URLs with tokens are not logged
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
 
     # Install masking filter on every existing handler (and root)
     root.addFilter(_global_filter)

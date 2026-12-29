@@ -41,3 +41,28 @@ def test_register_secret_global_masking():
     _global_filter.filter(record)
     assert secret_val not in record.msg
     assert "AIza****" in record.msg
+
+
+def test_telegram_token_masked_in_exception_logs():
+    token = "1234567890:ABCdefGHIjklMNOpqrsTUVwxyz"
+    register_secret(token)
+
+    from app.logging_config import _global_filter
+
+    logger = logging.getLogger("test_telegram_masking")
+    logger.setLevel(logging.INFO)
+
+    stream = io.StringIO()
+    handler = logging.StreamHandler(stream)
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    handler.addFilter(_global_filter)
+    logger.addHandler(handler)
+
+    try:
+        raise ValueError(f"HTTP GET https://api.telegram.org/bot{token}/getUpdates failed with 500")
+    except Exception as exc:
+        logger.error("telegram_request_failed err=%s", exc)
+
+    output = stream.getvalue()
+    assert token not in output
+    assert "1234****" in output

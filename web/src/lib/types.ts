@@ -18,6 +18,8 @@ export interface FeedItem {
   feed_score?: number;
   matched_keywords?: string[];
   match_type?: 'keyword' | 'semantic' | 'hybrid';
+  is_completed?: boolean;
+  skill_area?: string | null;
 }
 
 /** Learning module for academic papers. No numbered steps, section refs, filenames. */
@@ -47,4 +49,42 @@ export interface ItemDetail extends FeedItem {
   how_to_use: string | null;
   pro_tip: string | null;
   learning_module: LearningModule | null;
+}
+
+export interface LearningProgress {
+  item_id: number;
+  status: 'todo' | 'done';
+  completed_at: string | null;
+  notes: string;
+}
+
+export interface DayActivity {
+  date: string;
+  count: number;
+  is_active: boolean;
+}
+
+export interface LearningSummary {
+  items_completed: number;
+  current_streak_days: number;
+  longest_streak_days: number;
+  last_completed_at: string | null;
+  activity_7d: DayActivity[];
+}
+
+export interface SkillProgress {
+  skill: string;
+  total_items: number;
+  completed_items: number;
+}
+
+export interface QueueItem {
+  item_id: number;
+  title: string;
+  url: string;
+  category: string;
+  importance_score: number;
+  published_at: string | null;
+  skill_gained: string | null;
+  recommendation_reason: string;
 }

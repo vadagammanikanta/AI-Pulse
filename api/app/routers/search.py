@@ -34,6 +34,7 @@ def _sanitize_fts_query(query: str) -> str:
 @router.get("", response_model=list[FeedItem])
 async def search_items(
     q: str = Query(..., min_length=1, description="Search query string"),
+    include_archived: bool = Query(default=False, description="Include archived items older than max age"),
     limit: int = Query(default=20, ge=1, le=100),
     db: aiosqlite.Connection = Depends(get_db),
 ) -> list[FeedItem]:
@@ -73,7 +74,12 @@ async def search_items(
     min_cosine = settings.search_min_cosine_threshold
     try:
         q_embed = await embed_text(q_clean)
-        async with db.execute("SELECT id, embedding FROM items WHERE embedding IS NOT NULL") as cur:
+        vec_query = (
+            "SELECT id, embedding FROM items WHERE embedding IS NOT NULL"
+            if include_archived
+            else "SELECT id, embedding FROM items WHERE embedding IS NOT NULL AND (archived = 0 OR archived IS NULL)"
+        )
+        async with db.execute(vec_query) as cur:
             emb_rows = await cur.fetchall()
             candidates = [(r["id"], r["embedding"]) for r in emb_rows if r["embedding"]]
 
@@ -101,11 +107,12 @@ async def search_items(
 
     # 4. Fetch full item details from DB
     placeholders = ",".join("?" * len(sorted_ids))
+    archived_clause = "" if include_archived else "AND (i.archived = 0 OR i.archived IS NULL)"
     query = f"""
         SELECT i.*, s.name AS source_name
         FROM items i
         JOIN sources s ON i.source_id = s.id
-        WHERE i.id IN ({placeholders})
+        WHERE i.id IN ({placeholders}) {archived_clause}
     """
     async with db.execute(query, sorted_ids) as cur:
         item_rows = await cur.fetchall()

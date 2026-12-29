@@ -217,10 +217,11 @@ async def _retry_single(
     providers: list[BaseLLMProvider],
     db: "aiosqlite.Connection",
     max_attempts: int = 3,
+    primary_text: str | None = None,
 ) -> ItemAIOutput | None:
     """Retry a single item up to max_attempts times with full provider fallback each time."""
     from app.ai.prompts import PROMPT_VERSION
-    prompt = build_single_prompt(item)
+    prompt = build_single_prompt(item, primary_text=primary_text)
     for attempt in range(1, max_attempts + 1):
         raw = await _call_with_fallback(prompt, providers, db)
         if raw is None:
@@ -235,7 +236,7 @@ async def _retry_single(
 
         try:
             output = ItemAIOutput.model_validate(arr[0])
-            await store_cached(item.title, item.url, output, p_name, p_model, PROMPT_VERSION, pt, ct, db)
+            await store_cached(item.title, item.url, output, p_name, p_model, PROMPT_VERSION, pt, ct, db, primary_text=primary_text)
             return output
         except ValidationError as exc:
             logger.warning(
@@ -255,10 +256,12 @@ async def _process_batch(
     batch: list[RawItem],
     providers: list[BaseLLMProvider],
     db: "aiosqlite.Connection",
+    primary_texts: dict[int, str] | None = None,
 ) -> dict[int, ItemAIOutput]:
     from app.ai.prompts import PROMPT_VERSION
+    primary_texts = primary_texts or {}
     results: dict[int, ItemAIOutput] = {}
-    prompt = build_batch_prompt(batch)
+    prompt = build_batch_prompt(batch, primary_texts=primary_texts)
 
     raw = await _call_with_fallback(prompt, providers, db)
     if raw is None:
@@ -271,7 +274,8 @@ async def _process_batch(
     if arr is None:
         logger.warning("batch_parse_failed — retrying all %d individually", len(batch))
         for item in batch:
-            out = await _retry_single(item, providers, db)
+            p_text = primary_texts.get(item.id) if item.id else None
+            out = await _retry_single(item, providers, db, primary_text=p_text)
             if out:
                 results[item.id] = out
         return results
@@ -289,8 +293,9 @@ async def _process_batch(
         try:
             output = ItemAIOutput.model_validate(arr[i])
             results[item.id] = output
+            p_text = primary_texts.get(item.id) if item.id else None
             await store_cached(
-                item.title, item.url, output, p_name, p_model, PROMPT_VERSION, per_item_pt, per_item_ct, db
+                item.title, item.url, output, p_name, p_model, PROMPT_VERSION, per_item_pt, per_item_ct, db, primary_text=p_text
             )
         except ValidationError as exc:
             logger.warning(
@@ -300,7 +305,8 @@ async def _process_batch(
 
     # Retry only the failed items — not the entire batch
     for item in failed_items:
-        out = await _retry_single(item, providers, db)
+        p_text = primary_texts.get(item.id) if item.id else None
+        out = await _retry_single(item, providers, db, primary_text=p_text)
         if out:
             results[item.id] = out
 
@@ -314,6 +320,7 @@ async def _process_batch(
 async def summarize_items(
     items: list[RawItem],
     db: "aiosqlite.Connection",
+    primary_texts: dict[int, str] | None = None,
 ) -> dict[int, ItemAIOutput]:
     """
     Summarize a list of RawItems.
@@ -326,13 +333,15 @@ async def summarize_items(
     from app.ai.prompts import PROMPT_VERSION
     providers = get_providers()
     primary_model = providers[0].model if providers else "unknown"
+    primary_texts = primary_texts or {}
 
     results: dict[int, ItemAIOutput] = {}
     cache_misses: list[RawItem] = []
 
-    # 1. Cache check using title, url, PROMPT_VERSION, and primary provider model
+    # 1. Cache check using title, url, PROMPT_VERSION, primary provider model, and primary_text hash
     for item in items:
-        cached = await get_cached(item.title, item.url, PROMPT_VERSION, primary_model, db)
+        p_text = primary_texts.get(item.id) if item.id else None
+        cached = await get_cached(item.title, item.url, PROMPT_VERSION, primary_model, db, primary_text=p_text)
         if cached:
             results[item.id] = cached
             logger.info("cache_hit item_id=%d ver=%s model=%s", item.id, PROMPT_VERSION, primary_model)
@@ -354,7 +363,7 @@ async def summarize_items(
     )
 
     for batch in batches:
-        batch_results = await _process_batch(batch, providers, db)
+        batch_results = await _process_batch(batch, providers, db, primary_texts=primary_texts)
         results.update(batch_results)
 
     return results
