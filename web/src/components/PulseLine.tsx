@@ -54,22 +54,21 @@ export const PulseLine: React.FC<PulseLineProps> = ({
     return days;
   }, [items]);
 
-  // Build SVG ECG-style polyline across 7 slots (width 700, height 72, baseline y=52)
-  const baseline = 52;
+  const baseline = 36;
   const slotWidth = 100;
   const points = buckets
     .map((b, idx) => {
       const cx = idx * slotWidth + 50;
-      const amp = b.maxScore > 0 ? Math.max(8, (b.maxScore / 100) * 42) : 0;
+      const amp = b.maxScore > 0 ? Math.max(8, (b.maxScore / 100) * 28) : 0;
       if (amp === 0) {
         return `${cx - 35},${baseline} ${cx + 35},${baseline}`;
       }
       return [
-        `${cx - 24},${baseline}`,
-        `${cx - 12},${baseline + 4}`,
+        `${cx - 22},${baseline}`,
+        `${cx - 10},${baseline + 3}`,
         `${cx},${baseline - amp}`,
-        `${cx + 10},${baseline + 8}`,
-        `${cx + 20},${baseline}`,
+        `${cx + 9},${baseline + 5}`,
+        `${cx + 18},${baseline}`,
       ].join(" ");
     })
     .join(" ");
@@ -77,36 +76,38 @@ export const PulseLine: React.FC<PulseLineProps> = ({
   return (
     <section
       aria-label="7-day pulse line"
-      className="rounded-2xl bg-white dark:bg-white/5 border border-[#14162B]/10 dark:border-white/10 p-4 space-y-2"
+      className="rounded-2xl bg-white dark:bg-white/5 border border-[#14162B]/10 dark:border-white/10 px-4 py-3 flex flex-col md:flex-row md:items-center gap-3"
     >
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-xs font-semibold text-[#14162B]/75 dark:text-[#F7F8FC]/75">
+      <div className="flex items-center justify-between md:w-44 shrink-0">
+        <div className="flex items-center gap-2 text-xs font-semibold text-[#14162B]/80 dark:text-[#F7F8FC]/80">
           <Activity className="w-3.5 h-3.5 text-[#4338F5]" />
           <span className="font-display uppercase tracking-wider">7-Day Pulse</span>
-          <span className="hidden sm:inline text-[11px] font-normal text-[#14162B]/50 dark:text-[#F7F8FC]/50">
-            Click a spike to filter by day
-          </span>
         </div>
-
         {selectedDate && (
           <button
             type="button"
             onClick={() => onSelectDate(null)}
-            className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#4338F5]/12 text-[#4338F5] dark:text-[#9D97FF]"
+            className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#4338F5]/15 text-[#4338F5] dark:text-[#9D97FF]"
           >
-            <span>{selectedDate}</span>
+            <span>{selectedDate.slice(5)}</span>
             <X className="w-3 h-3" />
           </button>
         )}
       </div>
 
-      <div className="relative">
+      <div className="flex-1 min-w-0">
         <svg
-          viewBox="0 0 700 68"
-          className="w-full h-16 overflow-visible"
+          viewBox="0 0 700 44"
+          className="w-full h-10 overflow-visible"
           role="img"
           aria-label="7-day release importance heartbeat timeline"
         >
+          <defs>
+            <linearGradient id="pulseGrad" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stopColor="#4338F5" stopOpacity="0.4" />
+              <stop offset="100%" stopColor="#4338F5" stopOpacity="1" />
+            </linearGradient>
+          </defs>
           <line
             x1="0"
             y1={baseline}
@@ -118,7 +119,7 @@ export const PulseLine: React.FC<PulseLineProps> = ({
           />
           <polyline
             fill="none"
-            stroke="#4338F5"
+            stroke="url(#pulseGrad)"
             strokeWidth="2"
             strokeLinejoin="round"
             strokeLinecap="round"
@@ -126,7 +127,7 @@ export const PulseLine: React.FC<PulseLineProps> = ({
           />
           {buckets.map((b, idx) => {
             const cx = idx * slotWidth + 50;
-            const amp = b.maxScore > 0 ? Math.max(8, (b.maxScore / 100) * 42) : 0;
+            const amp = b.maxScore > 0 ? Math.max(8, (b.maxScore / 100) * 28) : 0;
             const cy = baseline - amp;
             const isSelected = selectedDate === b.date;
             const isHigh = b.maxScore >= 75;
@@ -136,15 +137,13 @@ export const PulseLine: React.FC<PulseLineProps> = ({
                 className="cursor-pointer"
                 onClick={() => onSelectDate(isSelected ? null : b.date)}
               >
-                <rect x={idx * slotWidth} y={0} width={slotWidth} height={68} fill="transparent" />
+                <rect x={idx * slotWidth} y={0} width={slotWidth} height={44} fill="transparent" />
                 {b.count > 0 && (
                   <circle
                     cx={cx}
                     cy={cy}
-                    r={isSelected ? 5 : 3.5}
+                    r={isSelected ? 4.5 : 3}
                     fill={isHigh ? "#FF5A4E" : "#4338F5"}
-                    stroke={isSelected ? "#FFFFFF" : "none"}
-                    strokeWidth="2"
                   />
                 )}
               </g>
@@ -152,7 +151,7 @@ export const PulseLine: React.FC<PulseLineProps> = ({
           })}
         </svg>
 
-        <div className="grid grid-cols-7 gap-1 pt-1">
+        <div className="grid grid-cols-7 gap-1">
           {buckets.map((b) => {
             const isSelected = selectedDate === b.date;
             return (
@@ -161,10 +160,12 @@ export const PulseLine: React.FC<PulseLineProps> = ({
                 type="button"
                 onClick={() => onSelectDate(isSelected ? null : b.date)}
                 title={`${b.date}: ${b.count} item(s), top score ${b.maxScore}`}
-                className={`text-center py-1 rounded-md text-[10px] font-mono transition-colors ${
+                className={`text-center py-0.5 rounded text-[10px] font-mono transition-colors ${
                   isSelected
                     ? "bg-[#4338F5] text-white font-semibold"
-                    : "text-[#14162B]/55 dark:text-[#F7F8FC]/55 hover:bg-[#14162B]/5 dark:hover:bg-white/5"
+                    : b.count > 0
+                    ? "text-[#14162B]/80 dark:text-[#F7F8FC]/85 font-semibold hover:bg-[#4338F5]/10"
+                    : "text-[#14162B]/40 dark:text-[#F7F8FC]/40 hover:bg-[#14162B]/5 dark:hover:bg-white/5"
                 }`}
               >
                 {b.shortLabel}

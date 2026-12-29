@@ -7,6 +7,7 @@ import { LoadingSkeleton } from "@/components/LoadingSkeleton";
 import { ItemSidePanel } from "@/components/ItemSidePanel";
 import { FocusLessonModal } from "@/components/FocusLessonModal";
 import { PulseLine } from "@/components/PulseLine";
+import { MissionHud } from "@/components/MissionHud";
 import { formatAuthors, estimateReadingTime } from "@/lib/format";
 import {
   RefreshCw,
@@ -29,6 +30,39 @@ const CATEGORIES = [
   { id: "api", label: "APIs" },
   { id: "company", label: "Company" },
 ];
+
+const CATEGORY_ACCENT: Record<string, { border: string; pill: string; dot: string }> = {
+  model: {
+    border: "border-l-4 border-l-[#4338F5]",
+    pill: "bg-[#4338F5]/12 text-[#4338F5] dark:text-[#9D97FF]",
+    dot: "bg-[#4338F5]",
+  },
+  paper: {
+    border: "border-l-4 border-l-[#FF5A4E]",
+    pill: "bg-[#FF5A4E]/12 text-[#FF5A4E]",
+    dot: "bg-[#FF5A4E]",
+  },
+  tool: {
+    border: "border-l-4 border-l-emerald-500",
+    pill: "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400",
+    dot: "bg-emerald-500",
+  },
+  api: {
+    border: "border-l-4 border-l-cyan-500",
+    pill: "bg-cyan-500/12 text-cyan-600 dark:text-cyan-400",
+    dot: "bg-cyan-500",
+  },
+  news: {
+    border: "border-l-4 border-l-violet-500",
+    pill: "bg-violet-500/12 text-violet-600 dark:text-violet-400",
+    dot: "bg-violet-500",
+  },
+  company: {
+    border: "border-l-4 border-l-amber-500",
+    pill: "bg-amber-500/12 text-amber-600 dark:text-amber-400",
+    dot: "bg-amber-500",
+  },
+};
 
 export default function FeedPage() {
   const [items, setItems] = useState<FeedItem[]>([]);
@@ -194,6 +228,9 @@ export default function FeedPage() {
   const todaysThree = showTodaysThree ? visibleItems.slice(0, 3) : [];
   const denseFeedItems = showTodaysThree ? visibleItems.slice(3) : visibleItems;
 
+  const topScore = items.reduce((max, it) => Math.max(max, it.importance_score || 0), 0);
+  const doneCount = items.filter((it) => it.is_completed).length;
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -217,6 +254,9 @@ export default function FeedPage() {
           Refresh
         </button>
       </div>
+
+      {/* Gamified Mission HUD */}
+      <MissionHud topScore={topScore} totalItems={items.length} doneCount={doneCount} />
 
       {/* Search + Filters */}
       <div className="space-y-3">
@@ -345,21 +385,27 @@ export default function FeedPage() {
                 {(() => {
                   const lead = todaysThree[0];
                   const leadAuthors = formatAuthors(lead.author);
+                  const accent = CATEGORY_ACCENT[lead.category] || CATEGORY_ACCENT.model;
                   return (
                     <article
                       onClick={() => setSelectedItem(lead)}
-                      className="lg:col-span-7 cursor-pointer rounded-2xl p-5 sm:p-6 bg-white dark:bg-white/5 border border-[#14162B]/10 dark:border-white/10 hover:border-[#4338F5]/50 transition-colors flex flex-col justify-between gap-4"
+                      className={`lg:col-span-7 cursor-pointer rounded-2xl p-5 sm:p-6 bg-gradient-to-br from-[#4338F5]/[0.06] via-white to-white dark:from-[#4338F5]/20 dark:via-[#10132A] dark:to-white/5 border border-[#14162B]/10 dark:border-white/15 ${accent.border} hover:shadow-lg hover:border-[#4338F5]/50 transition-all flex flex-col justify-between gap-4`}
                     >
                       <div className="space-y-3">
                         <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2 text-xs text-[#14162B]/60 dark:text-[#F7F8FC]/60">
-                            <span className="font-mono uppercase px-2 py-0.5 rounded bg-[#4338F5]/10 text-[#4338F5] dark:text-[#9D97FF] font-semibold">
+                          <div className="flex flex-wrap items-center gap-2 text-xs text-[#14162B]/60 dark:text-[#F7F8FC]/60">
+                            <span className={`font-mono uppercase px-2 py-0.5 rounded font-semibold ${accent.pill}`}>
                               {lead.category}
                             </span>
-                            {lead.source_name && <span>{lead.source_name}</span>}
+                            {lead.source_name && <span className="font-medium">{lead.source_name}</span>}
                             <span className="inline-flex items-center gap-1">
                               • <Clock className="w-3 h-3" /> {estimateReadingTime(lead)}
                             </span>
+                            {lead.skill_area && (
+                              <span className="px-2 py-0.5 rounded bg-[#14162B]/5 dark:bg-white/10 text-[11px]">
+                                {lead.skill_area}
+                              </span>
+                            )}
                           </div>
                           <ImportanceBadge score={lead.importance_score} reason={lead.importance_reason} />
                         </div>
@@ -372,11 +418,19 @@ export default function FeedPage() {
                           <p className="text-xs text-[#14162B]/55 dark:text-[#F7F8FC]/55">{leadAuthors}</p>
                         )}
 
-                        {lead.what_is_new && (
-                          <p className="text-sm text-[#14162B]/80 dark:text-[#F7F8FC]/80 leading-relaxed line-clamp-3">
-                            {lead.what_is_new}
-                          </p>
-                        )}
+                        <div className="space-y-2">
+                          {lead.what_is_new && (
+                            <p className="text-sm text-[#14162B]/85 dark:text-[#F7F8FC]/85 leading-relaxed line-clamp-2">
+                              {lead.what_is_new}
+                            </p>
+                          )}
+                          {lead.why_it_matters && (
+                            <p className="text-xs text-[#14162B]/65 dark:text-[#F7F8FC]/65 leading-relaxed line-clamp-2 border-l-2 border-[#4338F5]/40 pl-2.5">
+                              <strong className="text-[#4338F5] dark:text-[#9D97FF]">Why it matters:</strong>{" "}
+                              {lead.why_it_matters}
+                            </p>
+                          )}
+                        </div>
                       </div>
 
                       <div className="flex items-center justify-between pt-3 border-t border-[#14162B]/10 dark:border-white/10">
@@ -386,7 +440,7 @@ export default function FeedPage() {
                             e.stopPropagation();
                             setFocusItemId(lead.id);
                           }}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#4338F5] hover:bg-[#372CD9] text-white transition-colors"
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-[#4338F5] hover:bg-[#372CD9] text-white shadow-sm shadow-[#4338F5]/25 transition-colors"
                         >
                           <Zap className="w-3.5 h-3.5" />
                           Try it in 5 minutes
@@ -398,7 +452,7 @@ export default function FeedPage() {
                             e.stopPropagation();
                             handleSaveToggle(lead.id, !lead.saved);
                           }}
-                          className={`p-1.5 rounded-lg ${
+                          className={`p-2 rounded-lg ${
                             lead.saved
                               ? "text-[#4338F5] bg-[#4338F5]/10"
                               : "text-[#14162B]/45 dark:text-[#F7F8FC]/45 hover:bg-[#14162B]/5 dark:hover:bg-white/5"
@@ -414,22 +468,34 @@ export default function FeedPage() {
 
                 {/* Two Secondary Stories */}
                 <div className="lg:col-span-5 flex flex-col gap-4">
-                  {todaysThree.slice(1, 3).map((story) => (
+                  {todaysThree.slice(1, 3).map((story) => {
+                    const accent = CATEGORY_ACCENT[story.category] || CATEGORY_ACCENT.model;
+                    return (
                     <article
                       key={story.id}
                       onClick={() => setSelectedItem(story)}
-                      className="flex-1 cursor-pointer rounded-2xl p-4 sm:p-5 bg-white dark:bg-white/5 border border-[#14162B]/10 dark:border-white/10 hover:border-[#4338F5]/50 transition-colors flex flex-col justify-between gap-3"
+                      className={`flex-1 cursor-pointer rounded-2xl p-4 sm:p-5 bg-white dark:bg-white/5 border border-[#14162B]/10 dark:border-white/10 ${accent.border} hover:shadow-md hover:border-[#4338F5]/50 transition-all flex flex-col justify-between gap-3`}
                     >
                       <div className="space-y-2">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-[11px] font-mono uppercase text-[#14162B]/60 dark:text-[#F7F8FC]/60">
-                            {story.source_name || story.category} • {estimateReadingTime(story)}
-                          </span>
+                          <div className="flex items-center gap-2">
+                            <span className={`text-[10px] font-mono uppercase px-2 py-0.5 rounded font-semibold ${accent.pill}`}>
+                              {story.category}
+                            </span>
+                            <span className="text-[11px] font-mono text-[#14162B]/60 dark:text-[#F7F8FC]/60">
+                              {story.source_name} • {estimateReadingTime(story)}
+                            </span>
+                          </div>
                           <ImportanceBadge score={story.importance_score} reason={story.importance_reason} compact />
                         </div>
                         <h3 className="font-display text-base font-bold leading-snug text-[#14162B] dark:text-[#F7F8FC] line-clamp-2">
                           {story.title}
                         </h3>
+                        {story.what_is_new && (
+                          <p className="text-xs text-[#14162B]/65 dark:text-[#F7F8FC]/65 line-clamp-2">
+                            {story.what_is_new}
+                          </p>
+                        )}
                       </div>
 
                       <div className="flex items-center justify-between pt-2 border-t border-[#14162B]/10 dark:border-white/10">
@@ -447,7 +513,8 @@ export default function FeedPage() {
                         <ChevronRight className="w-4 h-4 text-[#14162B]/40 dark:text-[#F7F8FC]/40" />
                       </div>
                     </article>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             </section>
@@ -494,6 +561,12 @@ export default function FeedPage() {
 
                   <div className="min-w-0 flex-1 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 sm:gap-3">
                     <div className="min-w-0 flex items-center gap-2">
+                      <span
+                        className={`w-2 h-2 rounded-full shrink-0 ${
+                          (CATEGORY_ACCENT[item.category] || CATEGORY_ACCENT.model).dot
+                        }`}
+                        aria-hidden="true"
+                      />
                       {item.is_completed && (
                         <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" aria-label="Completed" />
                       )}
@@ -502,7 +575,12 @@ export default function FeedPage() {
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-3 text-xs text-[#14162B]/55 dark:text-[#F7F8FC]/55 shrink-0">
+                    <div className="flex items-center gap-2.5 text-xs text-[#14162B]/55 dark:text-[#F7F8FC]/55 shrink-0">
+                      {item.skill_area && (
+                        <span className="hidden md:inline-block px-2 py-0.5 rounded bg-[#14162B]/5 dark:bg-white/10 text-[10px] truncate max-w-[140px]">
+                          {item.skill_area}
+                        </span>
+                      )}
                       <span className="truncate max-w-[130px]">{item.source_name || item.category}</span>
                       <span className="font-mono text-[11px]">{estimateReadingTime(item)}</span>
                     </div>
