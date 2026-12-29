@@ -43,7 +43,7 @@ export const LearningMap: React.FC<LearningMapProps> = ({ skills }) => {
 
         {selected && (
           <div className="text-xs px-3 py-1 rounded-full bg-[#4338F5]/10 text-[#4338F5] dark:text-[#9D97FF] font-medium">
-            {selected.skill}: {selected.completed_items}/{selected.total_items} completed
+            {((selected as any).name || (selected as any).skill_area || selected.skill || "Topic")}: {selected.completed_items}/{selected.total_items} completed
           </div>
         )}
       </div>
@@ -68,8 +68,9 @@ export const LearningMap: React.FC<LearningMapProps> = ({ skills }) => {
             const lit = sk.completed_items > 0;
             const nextLit = displayed[nextIdx].completed_items > 0;
 
+            const skillName = String((sk as any).name || (sk as any).skill_area || sk.skill || `Topic ${idx + 1}`);
             return (
-              <g key={`edges-${sk.skill}`}>
+              <g key={`edges-${skillName}-${idx}`}>
                 <line
                   x1={cx}
                   y1={cy}
@@ -114,11 +115,12 @@ export const LearningMap: React.FC<LearningMapProps> = ({ skills }) => {
             const ny = cy + Math.sin(angle) * ry;
             const isComplete = sk.total_items > 0 && sk.completed_items >= sk.total_items;
             const isStarted = sk.completed_items > 0;
-            const label = sk.skill.length > 18 ? `${sk.skill.slice(0, 16)}…` : sk.skill;
+            const skillName = String((sk as any).name || (sk as any).skill_area || sk.skill || `Topic ${idx + 1}`);
+            const label = skillName.length > 18 ? `${skillName.slice(0, 16)}…` : skillName;
 
             return (
               <g
-                key={sk.skill}
+                key={`node-${skillName}-${idx}`}
                 className="cursor-pointer"
                 onClick={() => setSelected(sk)}
               >
@@ -154,11 +156,12 @@ export const LearningMap: React.FC<LearningMapProps> = ({ skills }) => {
 
       {/* Accessible interactive pill list */}
       <div className="flex flex-wrap gap-2 pt-2 border-t border-[#14162B]/10 dark:border-white/10">
-        {displayed.map((sk) => {
+        {displayed.map((sk, idx) => {
           const lit = sk.completed_items > 0;
+          const skillName = String((sk as any).name || (sk as any).skill_area || sk.skill || `Topic ${idx + 1}`);
           return (
             <button
-              key={sk.skill}
+              key={`pill-${skillName}-${idx}`}
               type="button"
               onClick={() => setSelected(sk)}
               className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${
@@ -168,7 +171,7 @@ export const LearningMap: React.FC<LearningMapProps> = ({ skills }) => {
               }`}
             >
               {lit && <CheckCircle2 className="w-3 h-3" />}
-              <span>{sk.skill}</span>
+              <span>{skillName}</span>
               <span className="font-mono text-[10px] opacity-75">
                 {sk.completed_items}/{sk.total_items}
               </span>
