@@ -1,31 +1,49 @@
-import React from 'react';
+import React from "react";
 
 interface ImportanceBadgeProps {
   score: number;
+  reason?: string | null;
+  compact?: boolean;
 }
 
-export const ImportanceBadge: React.FC<ImportanceBadgeProps> = ({ score }) => {
-  let bgColor = 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border-slate-300 dark:border-slate-700';
-  let label = 'Low';
+/**
+ * Single score indicator with tooltip explanation.
+ * Uses signal coral (#FF5A4E) exclusively for high-priority items (>= 75).
+ */
+export const ImportanceBadge: React.FC<ImportanceBadgeProps> = ({
+  score,
+  reason,
+  compact = false,
+}) => {
+  const isHigh = score >= 75;
+  const isMedium = score >= 55 && score < 75;
 
-  if (score >= 85) {
-    bgColor = 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border-emerald-300 dark:border-emerald-700';
-    label = 'Critical';
-  } else if (score >= 70) {
-    bgColor = 'bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 border-blue-300 dark:border-blue-700';
-    label = 'High';
-  } else if (score >= 50) {
-    bgColor = 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 border-amber-300 dark:border-amber-700';
-    label = 'Medium';
-  }
+  const badgeStyle = isHigh
+    ? "bg-[#FF5A4E]/12 text-[#FF5A4E] border-[#FF5A4E]/35"
+    : isMedium
+    ? "bg-[#4338F5]/12 text-[#4338F5] dark:text-[#9D97FF] border-[#4338F5]/30"
+    : "bg-[#14162B]/5 dark:bg-white/5 text-[#14162B]/70 dark:text-[#F7F8FC]/70 border-[#14162B]/15 dark:border-white/15";
+
+  const tierLabel = isHigh ? "High Priority" : isMedium ? "Notable" : "Standard";
+  const tooltip = reason
+    ? `Importance ${score}/100 (${tierLabel}): ${reason}`
+    : `Importance ${score}/100 (${tierLabel}) — AI-assessed signal strength based on novelty, impact, and relevance.`;
 
   return (
     <span
-      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${bgColor}`}
-      title={`Importance score: ${score}/100`}
+      className={`inline-flex items-center gap-1.5 rounded-full font-mono font-semibold border tabular-nums cursor-help ${
+        compact ? "px-2 py-0.5 text-[11px]" : "px-2.5 py-0.5 text-xs"
+      } ${badgeStyle}`}
+      title={tooltip}
+      aria-label={tooltip}
     >
-      <span className="w-1.5 h-1.5 rounded-full bg-current"></span>
-      {score} / 100 • {label}
+      <span
+        className={`w-1.5 h-1.5 rounded-full ${
+          isHigh ? "bg-[#FF5A4E]" : isMedium ? "bg-[#4338F5]" : "bg-current opacity-60"
+        }`}
+        aria-hidden="true"
+      />
+      <span>{score}</span>
     </span>
   );
 };

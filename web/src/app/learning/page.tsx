@@ -19,6 +19,7 @@ import {
   ExternalLink,
 } from "lucide-react";
 import { LearningSummary, QueueItem, SkillProgress } from "@/lib/types";
+import { LearningMap } from "@/components/LearningMap";
 
 export default function LearningDashboard() {
   const [summary, setSummary] = useState<LearningSummary | null>(null);
@@ -86,8 +87,8 @@ export default function LearningDashboard() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 py-8 px-4 sm:px-6">
-      <div className="max-w-6xl mx-auto space-y-8">
+    <div className="space-y-8">
+      <div className="space-y-8">
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-6">
           <div className="space-y-1">
@@ -175,6 +176,9 @@ export default function LearningDashboard() {
             </p>
           </div>
         </div>
+
+        {/* Learning Map */}
+        <LearningMap skills={skills} />
 
         {/* 7-Day Activity Visual Bar */}
         <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">

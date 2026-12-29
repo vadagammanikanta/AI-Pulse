@@ -8,14 +8,25 @@ module.exports = {
   ],
   theme: {
     extend: {
+      fontFamily: {
+        sans: ["var(--font-inter)", "system-ui", "sans-serif"],
+        display: ["var(--font-space-grotesk)", "system-ui", "sans-serif"],
+      },
       colors: {
+        canvas: {
+          light: "#F7F8FC",
+          dark: "#10132A",
+        },
+        ink: "#14162B",
+        indigoPulse: "#4338F5",
+        coralSignal: "#FF5A4E",
         brand: {
-          50: "#f0f7ff",
-          100: "#e0effe",
-          500: "#3b82f6",
-          600: "#2563eb",
-          700: "#1d4ed8",
-          900: "#1e3a8a",
+          50: "#EEF0FF",
+          100: "#E0E2FF",
+          500: "#4338F5",
+          600: "#372CD9",
+          700: "#2B21B8",
+          900: "#10132A",
         },
       },
     },

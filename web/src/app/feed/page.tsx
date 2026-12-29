@@ -1,31 +1,50 @@
 "use client";
 
-import React, { useEffect, useState } from 'react';
-import { FeedItem } from '@/lib/types';
-import { FeedCard } from '@/components/FeedCard';
-import { LoadingSkeleton } from '@/components/LoadingSkeleton';
-import { Filter, RefreshCw, AlertTriangle, Sparkles, Search } from 'lucide-react';
+import React, { useEffect, useState, useCallback } from "react";
+import { FeedItem } from "@/lib/types";
+import { ImportanceBadge } from "@/components/ImportanceBadge";
+import { LoadingSkeleton } from "@/components/LoadingSkeleton";
+import { ItemSidePanel } from "@/components/ItemSidePanel";
+import { FocusLessonModal } from "@/components/FocusLessonModal";
+import { PulseLine } from "@/components/PulseLine";
+import { formatAuthors, estimateReadingTime } from "@/lib/format";
+import {
+  RefreshCw,
+  AlertTriangle,
+  Sparkles,
+  Search,
+  Bookmark,
+  Zap,
+  Clock,
+  CheckCircle2,
+  ChevronRight,
+} from "lucide-react";
 
 const CATEGORIES = [
-  { id: 'all', label: 'All Updates' },
-  { id: 'model', label: 'Models' },
-  { id: 'paper', label: 'Papers' },
-  { id: 'tool', label: 'Tools' },
-  { id: 'news', label: 'News' },
-  { id: 'api', label: 'APIs' },
-  { id: 'company', label: 'Company' },
+  { id: "all", label: "All" },
+  { id: "model", label: "Models" },
+  { id: "paper", label: "Papers" },
+  { id: "tool", label: "Tools" },
+  { id: "news", label: "News" },
+  { id: "api", label: "APIs" },
+  { id: "company", label: "Company" },
 ];
 
 export default function FeedPage() {
   const [items, setItems] = useState<FeedItem[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
-  const [category, setCategory] = useState<string>('all');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'uncompleted' | 'completed'>('all');
-  const [searchQuery, setSearchQuery] = useState<string>('');
-  const [activeSearch, setActiveSearch] = useState<string>('');
+  const [category, setCategory] = useState<string>("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | "uncompleted" | "completed">("all");
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [activeSearch, setActiveSearch] = useState<string>("");
 
-  const fetchFeed = async () => {
+  const [selectedItem, setSelectedItem] = useState<FeedItem | null>(null);
+  const [focusItemId, setFocusItemId] = useState<number | null>(null);
+  const [focusedIdx, setFocusedIdx] = useState<number>(-1);
+  const [selectedDate, setSelectedDate] = useState<string | null>(null);
+
+  const fetchFeed = useCallback(async () => {
     setLoading(true);
     setError(null);
 
@@ -37,10 +56,10 @@ export default function FeedPage() {
         setItems(data);
       } else {
         const params = new URLSearchParams();
-        if (category !== 'all') params.append('category', category);
-        if (statusFilter === 'uncompleted') params.append('completed', 'false');
-        if (statusFilter === 'completed') params.append('completed', 'true');
-        params.append('limit', '30');
+        if (category !== "all") params.append("category", category);
+        if (statusFilter === "uncompleted") params.append("completed", "false");
+        if (statusFilter === "completed") params.append("completed", "true");
+        params.append("limit", "40");
 
         const res = await fetch(`/api/feed?${params.toString()}`);
         if (!res.ok) throw new Error(`Server returned status ${res.status}`);
@@ -48,16 +67,74 @@ export default function FeedPage() {
         setItems(data);
       }
     } catch (err: any) {
-      console.error('Failed to load items', err);
-      setError(err.message || 'Failed to load intelligence feed.');
+      setError(err.message || "Failed to load intelligence feed.");
     } finally {
       setLoading(false);
     }
-  };
+  }, [category, activeSearch, statusFilter]);
 
   useEffect(() => {
     fetchFeed();
-  }, [category, activeSearch, statusFilter]);
+  }, [fetchFeed]);
+
+  // Listen for Command Palette category filters
+  useEffect(() => {
+    const onFilter = (e: Event) => {
+      const cat = (e as CustomEvent)?.detail?.category;
+      if (cat) {
+        setActiveSearch("");
+        setSearchQuery("");
+        setCategory(cat);
+      }
+    };
+    window.addEventListener("ai-pulse-filter", onFilter);
+    return () => window.removeEventListener("ai-pulse-filter", onFilter);
+  }, []);
+
+  // Keyboard triage: J/K to move, Enter to open, S to save, L for To Learn, D for Done
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (focusItemId !== null) return;
+
+      const key = e.key.toLowerCase();
+      if (key === "j") {
+        e.preventDefault();
+        setFocusedIdx((prev) => (items.length ? Math.min(items.length - 1, prev + 1) : -1));
+      } else if (key === "k") {
+        e.preventDefault();
+        setFocusedIdx((prev) => (items.length ? Math.max(0, prev - 1) : -1));
+      } else if (key === "enter" && focusedIdx >= 0 && items[focusedIdx]) {
+        e.preventDefault();
+        setSelectedItem(items[focusedIdx]);
+      } else if (key === "s") {
+        const target = selectedItem || (focusedIdx >= 0 ? items[focusedIdx] : null);
+        if (target) {
+          e.preventDefault();
+          handleSaveToggle(target.id, !target.saved);
+        }
+      } else if (key === "l") {
+        e.preventDefault();
+        const target = selectedItem || (focusedIdx >= 0 ? items[focusedIdx] : null);
+        if (target && target.is_completed) {
+          handleMarkDone(target.id, false);
+        } else {
+          setStatusFilter((prev) => (prev === "uncompleted" ? "all" : "uncompleted"));
+        }
+      } else if (key === "d") {
+        const target = selectedItem || (focusedIdx >= 0 ? items[focusedIdx] : null);
+        if (target) {
+          e.preventDefault();
+          handleMarkDone(target.id, !target.is_completed);
+        }
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [items, focusedIdx, selectedItem, focusItemId]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -65,176 +142,427 @@ export default function FeedPage() {
   };
 
   const handleClearSearch = () => {
-    setSearchQuery('');
-    setActiveSearch('');
+    setSearchQuery("");
+    setActiveSearch("");
   };
 
-  const handleSaveToggle = (itemId: number, nextSaved: boolean) => {
+  const handleSaveToggle = async (itemId: number, nextSaved: boolean) => {
     setItems((prev) =>
       prev.map((item) => (item.id === itemId ? { ...item, saved: nextSaved } : item))
     );
+    setSelectedItem((prev) => (prev && prev.id === itemId ? { ...prev, saved: nextSaved } : prev));
+    try {
+      await fetch(`/api/items/${itemId}/save`, {
+        method: nextSaved ? "POST" : "DELETE",
+      });
+    } catch (err) {
+      console.error("Failed to save item", err);
+    }
   };
+
+  const handleMarkDone = async (itemId: number, nextDone: boolean) => {
+    setItems((prev) =>
+      prev.map((item) => (item.id === itemId ? { ...item, is_completed: nextDone } : item))
+    );
+    setSelectedItem((prev) =>
+      prev && prev.id === itemId ? { ...prev, is_completed: nextDone } : prev
+    );
+    try {
+      await fetch(`/api/learning/${itemId}/complete`, {
+        method: nextDone ? "POST" : "DELETE",
+      });
+    } catch (err) {
+      console.error("Failed to mark item done", err);
+    }
+  };
+
+  const visibleItems = selectedDate
+    ? items.filter((it) => {
+        const raw = it.published_at || it.processed_at;
+        if (!raw) return false;
+        const d = new Date(raw);
+        return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === selectedDate;
+      })
+    : items;
+
+  const showTodaysThree =
+    !activeSearch &&
+    !selectedDate &&
+    category === "all" &&
+    statusFilter === "all" &&
+    visibleItems.length >= 3;
+  const todaysThree = showTodaysThree ? visibleItems.slice(0, 3) : [];
+  const denseFeedItems = showTodaysThree ? visibleItems.slice(3) : visibleItems;
 
   return (
     <div className="space-y-6">
-      {/* Header section */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
-            <span>AI Intelligence Feed</span>
-          </h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Curated, de-duplicated, scored AI releases & papers with 5-minute practical lessons.
+          <p className="text-[11px] font-mono uppercase tracking-widest text-[#4338F5] dark:text-[#9D97FF] font-semibold">
+            Mission Control
           </p>
+          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#14162B] dark:text-[#F7F8FC]">
+            AI Intelligence Feed
+          </h1>
         </div>
 
         <button
+          type="button"
           onClick={fetchFeed}
           disabled={loading}
-          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700 transition-colors self-start sm:self-auto"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-white/5 border border-[#14162B]/15 dark:border-white/15 text-[#14162B]/80 dark:text-[#F7F8FC]/80 hover:border-[#4338F5]/50 transition-colors self-start sm:self-auto"
         >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-          <span>Refresh</span>
+          <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin text-[#4338F5]" : ""}`} />
+          Refresh
         </button>
       </div>
 
-      {/* Hybrid Search Bar */}
-      <form onSubmit={handleSearchSubmit} className="relative flex items-center">
-        <input
-          type="text"
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="Search feed with hybrid FTS5 keyword & vector similarity (e.g. 'FastAPI RAG', 'reasoning')..."
-          className="w-full pl-10 pr-24 py-2.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 shadow-sm"
-        />
-        <Search className="w-4 h-4 text-slate-400 absolute left-3.5 pointer-events-none" />
-        {searchQuery && (
+      {/* Search + Filters */}
+      <div className="space-y-3">
+        <form onSubmit={handleSearchSubmit} className="relative flex items-center">
+          <Search className="w-4 h-4 text-[#14162B]/40 dark:text-[#F7F8FC]/40 absolute left-3.5 pointer-events-none" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search models, papers, tools"
+            aria-label="Search models, papers, tools"
+            className="w-full pl-10 pr-24 py-2.5 rounded-xl bg-white dark:bg-white/5 border border-[#14162B]/15 dark:border-white/15 text-sm text-[#14162B] dark:text-[#F7F8FC] placeholder-[#14162B]/40 dark:placeholder-[#F7F8FC]/40 focus:outline-none focus:ring-2 focus:ring-[#4338F5]"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={handleClearSearch}
+              className="absolute right-20 text-xs font-medium text-[#14162B]/50 dark:text-[#F7F8FC]/50 hover:text-[#14162B] dark:hover:text-white"
+            >
+              Clear
+            </button>
+          )}
           <button
-            type="button"
-            onClick={handleClearSearch}
-            className="absolute right-20 text-xs font-medium text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+            type="submit"
+            className="absolute right-1.5 px-3 py-1.5 rounded-lg bg-[#4338F5] hover:bg-[#372CD9] text-white text-xs font-semibold transition-colors"
           >
-            Clear
+            Search
           </button>
+        </form>
+
+        {activeSearch && (
+          <div className="flex items-center justify-between bg-[#4338F5]/10 border border-[#4338F5]/30 rounded-xl px-3.5 py-2 text-xs text-[#14162B] dark:text-[#F7F8FC]">
+            <span>
+              Search results for <strong>&ldquo;{activeSearch}&rdquo;</strong>
+            </span>
+            <button type="button" onClick={handleClearSearch} className="font-semibold text-[#4338F5] dark:text-[#9D97FF] underline">
+              Reset
+            </button>
+          </div>
         )}
-        <button
-          type="submit"
-          className="absolute right-2 px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors shadow-sm"
-        >
-          Search
-        </button>
-      </form>
 
-      {/* Active Search Indicator */}
-      {activeSearch && (
-        <div className="flex items-center justify-between bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 rounded-xl px-4 py-2 text-xs text-blue-800 dark:text-blue-200">
-          <span>
-            Hybrid search results for: <strong>"{activeSearch}"</strong>
-          </span>
-          <button
-            onClick={handleClearSearch}
-            className="font-semibold underline hover:no-underline ml-2"
-          >
-            Back to standard feed
-          </button>
-        </div>
-      )}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
+            {CATEGORIES.map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => setCategory(cat.id)}
+                className={`px-3 py-1 rounded-full text-xs font-medium whitespace-nowrap transition-colors ${
+                  category === cat.id
+                    ? "bg-[#4338F5] text-white"
+                    : "bg-white dark:bg-white/5 text-[#14162B]/70 dark:text-[#F7F8FC]/70 border border-[#14162B]/10 dark:border-white/10 hover:border-[#4338F5]/40"
+                }`}
+              >
+                {cat.label}
+              </button>
+            ))}
+          </div>
 
-      {/* Category & Status Filter Pills */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-slate-100 dark:border-slate-800/60">
-        <div className="flex items-center gap-2 overflow-x-auto scrollbar-none">
-          <Filter className="w-4 h-4 text-slate-400 shrink-0 mr-1" />
-          {CATEGORIES.map((cat) => (
-            <button
-              key={cat.id}
-              onClick={() => setCategory(cat.id)}
-              className={`px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors ${
-                category === cat.id
-                  ? 'bg-blue-600 text-white shadow-sm shadow-blue-500/20'
-                  : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
-              }`}
-            >
-              {cat.label}
-            </button>
-          ))}
-        </div>
-
-        {/* Completion status filter */}
-        <div className="flex items-center gap-1.5 self-start sm:self-auto shrink-0 bg-slate-100 dark:bg-slate-800/80 p-1 rounded-xl text-xs">
-          <button
-            onClick={() => setStatusFilter('all')}
-            className={`px-2.5 py-1 rounded-lg font-medium transition-colors ${
-              statusFilter === 'all'
-                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
-                : 'text-slate-500 hover:text-slate-700 dark:text-slate-400'
-            }`}
-          >
-            All
-          </button>
-          <button
-            onClick={() => setStatusFilter('uncompleted')}
-            className={`px-2.5 py-1 rounded-lg font-medium transition-colors ${
-              statusFilter === 'uncompleted'
-                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
-                : 'text-slate-500 hover:text-slate-700 dark:text-slate-400'
-            }`}
-          >
-            To Learn
-          </button>
-          <button
-            onClick={() => setStatusFilter('completed')}
-            className={`px-2.5 py-1 rounded-lg font-medium transition-colors ${
-              statusFilter === 'completed'
-                ? 'bg-emerald-600 text-white shadow-sm'
-                : 'text-slate-500 hover:text-slate-700 dark:text-slate-400'
-            }`}
-          >
-            Done
-          </button>
+          <div className="inline-flex items-center gap-1 self-start sm:self-auto bg-[#14162B]/5 dark:bg-white/5 p-1 rounded-lg text-xs">
+            {(["all", "uncompleted", "completed"] as const).map((st) => (
+              <button
+                key={st}
+                type="button"
+                onClick={() => setStatusFilter(st)}
+                className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                  statusFilter === st
+                    ? "bg-white dark:bg-[#10132A] text-[#14162B] dark:text-white shadow-sm"
+                    : "text-[#14162B]/60 dark:text-[#F7F8FC]/60"
+                }`}
+              >
+                {st === "all" ? "All" : st === "uncompleted" ? "To Learn" : "Done"}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
-      {/* Error State */}
+      {/* Error */}
       {error && (
-        <div className="rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 p-5 flex items-start gap-3 text-rose-700 dark:text-rose-300">
-          <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
-          <div>
-            <h3 className="font-semibold text-sm">Unable to load feed</h3>
-            <p className="text-xs mt-1 opacity-90">{error}</p>
-            <button
-              onClick={fetchFeed}
-              className="mt-3 text-xs font-semibold underline hover:no-underline"
-            >
-              Try again
-            </button>
-          </div>
+        <div className="rounded-xl bg-[#FF5A4E]/10 border border-[#FF5A4E]/30 p-4 flex items-center gap-3 text-[#FF5A4E] text-sm">
+          <AlertTriangle className="w-5 h-5 shrink-0" />
+          <span>{error}</span>
         </div>
       )}
 
-      {/* Loading State */}
-      {loading && <LoadingSkeleton />}
+      {/* 7-Day Pulse Line */}
+      {!loading && !error && items.length > 0 && (
+        <PulseLine
+          items={items}
+          selectedDate={selectedDate}
+          onSelectDate={(d) => {
+            setSelectedDate(d);
+            setFocusedIdx(-1);
+          }}
+        />
+      )}
 
-      {/* Empty Feed State */}
-      {!loading && !error && items.length === 0 && (
-        <div className="text-center py-16 bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-8 space-y-3">
-          <div className="w-12 h-12 rounded-2xl bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 flex items-center justify-center mx-auto">
-            <Sparkles className="w-6 h-6" />
-          </div>
-          <h3 className="text-lg font-bold text-slate-900 dark:text-white">No items found</h3>
-          <p className="text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-            No updates match your selected category filter right now. Run a pipeline cycle to fetch fresh updates.
+      {/* Loading */}
+      {loading ? (
+        <LoadingSkeleton />
+      ) : visibleItems.length === 0 && !error ? (
+        <div className="text-center py-16 bg-white dark:bg-white/5 rounded-2xl border border-[#14162B]/10 dark:border-white/10">
+          <Sparkles className="w-9 h-9 text-[#4338F5] mx-auto mb-3 opacity-80" />
+          <h2 className="font-display text-lg font-bold">No items found</h2>
+          <p className="text-sm text-[#14162B]/60 dark:text-[#F7F8FC]/60 mt-1">
+            Try clearing your filters or run a pipeline cycle.
           </p>
         </div>
+      ) : (
+        <>
+          {/* Today's 3 */}
+          {showTodaysThree && (
+            <section aria-label="Today's 3" className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="font-display text-sm font-bold uppercase tracking-wider text-[#14162B]/70 dark:text-[#F7F8FC]/70">
+                  Today&apos;s 3
+                </h2>
+                <span className="text-xs text-[#14162B]/50 dark:text-[#F7F8FC]/50">
+                  Highest-signal briefings
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                {/* Lead Story */}
+                {(() => {
+                  const lead = todaysThree[0];
+                  const leadAuthors = formatAuthors(lead.author);
+                  return (
+                    <article
+                      onClick={() => setSelectedItem(lead)}
+                      className="lg:col-span-7 cursor-pointer rounded-2xl p-5 sm:p-6 bg-white dark:bg-white/5 border border-[#14162B]/10 dark:border-white/10 hover:border-[#4338F5]/50 transition-colors flex flex-col justify-between gap-4"
+                    >
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 text-xs text-[#14162B]/60 dark:text-[#F7F8FC]/60">
+                            <span className="font-mono uppercase px-2 py-0.5 rounded bg-[#4338F5]/10 text-[#4338F5] dark:text-[#9D97FF] font-semibold">
+                              {lead.category}
+                            </span>
+                            {lead.source_name && <span>{lead.source_name}</span>}
+                            <span className="inline-flex items-center gap-1">
+                              • <Clock className="w-3 h-3" /> {estimateReadingTime(lead)}
+                            </span>
+                          </div>
+                          <ImportanceBadge score={lead.importance_score} reason={lead.importance_reason} />
+                        </div>
+
+                        <h3 className="font-display text-xl sm:text-2xl font-bold leading-snug text-[#14162B] dark:text-[#F7F8FC]">
+                          {lead.title}
+                        </h3>
+
+                        {leadAuthors && (
+                          <p className="text-xs text-[#14162B]/55 dark:text-[#F7F8FC]/55">{leadAuthors}</p>
+                        )}
+
+                        {lead.what_is_new && (
+                          <p className="text-sm text-[#14162B]/80 dark:text-[#F7F8FC]/80 leading-relaxed line-clamp-3">
+                            {lead.what_is_new}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex items-center justify-between pt-3 border-t border-[#14162B]/10 dark:border-white/10">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setFocusItemId(lead.id);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#4338F5] hover:bg-[#372CD9] text-white transition-colors"
+                        >
+                          <Zap className="w-3.5 h-3.5" />
+                          Try it in 5 minutes
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleSaveToggle(lead.id, !lead.saved);
+                          }}
+                          className={`p-1.5 rounded-lg ${
+                            lead.saved
+                              ? "text-[#4338F5] bg-[#4338F5]/10"
+                              : "text-[#14162B]/45 dark:text-[#F7F8FC]/45 hover:bg-[#14162B]/5 dark:hover:bg-white/5"
+                          }`}
+                          aria-label={lead.saved ? "Unsave" : "Save"}
+                        >
+                          <Bookmark className={`w-4 h-4 ${lead.saved ? "fill-current" : ""}`} />
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })()}
+
+                {/* Two Secondary Stories */}
+                <div className="lg:col-span-5 flex flex-col gap-4">
+                  {todaysThree.slice(1, 3).map((story) => (
+                    <article
+                      key={story.id}
+                      onClick={() => setSelectedItem(story)}
+                      className="flex-1 cursor-pointer rounded-2xl p-4 sm:p-5 bg-white dark:bg-white/5 border border-[#14162B]/10 dark:border-white/10 hover:border-[#4338F5]/50 transition-colors flex flex-col justify-between gap-3"
+                    >
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-mono uppercase text-[#14162B]/60 dark:text-[#F7F8FC]/60">
+                            {story.source_name || story.category} • {estimateReadingTime(story)}
+                          </span>
+                          <ImportanceBadge score={story.importance_score} reason={story.importance_reason} compact />
+                        </div>
+                        <h3 className="font-display text-base font-bold leading-snug text-[#14162B] dark:text-[#F7F8FC] line-clamp-2">
+                          {story.title}
+                        </h3>
+                      </div>
+
+                      <div className="flex items-center justify-between pt-2 border-t border-[#14162B]/10 dark:border-white/10">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setFocusItemId(story.id);
+                          }}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-[#4338F5] dark:text-[#9D97FF] hover:underline"
+                        >
+                          <Zap className="w-3.5 h-3.5" />
+                          Try it in 5 minutes
+                        </button>
+                        <ChevronRight className="w-4 h-4 text-[#14162B]/40 dark:text-[#F7F8FC]/40" />
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* Dense Feed */}
+          <section aria-label="Intelligence stream" className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-display text-sm font-bold uppercase tracking-wider text-[#14162B]/70 dark:text-[#F7F8FC]/70">
+                Stream ({denseFeedItems.length})
+              </h2>
+              <span className="hidden md:inline-block text-[11px] font-mono text-[#14162B]/45 dark:text-[#F7F8FC]/45">
+                J/K move • Enter brief • S save • L to learn • D done
+              </span>
+            </div>
+
+            <div className="rounded-2xl bg-white dark:bg-white/5 border border-[#14162B]/10 dark:border-white/10 divide-y divide-[#14162B]/10 dark:divide-white/10 overflow-hidden">
+              {denseFeedItems.map((item, idx) => {
+                const globalIdx = showTodaysThree ? idx + 3 : idx;
+                const isKeyboardFocused = globalIdx === focusedIdx;
+                return (
+                <div
+                  key={item.id}
+                  onClick={() => {
+                    setFocusedIdx(globalIdx);
+                    setSelectedItem(item);
+                  }}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setFocusedIdx(globalIdx);
+                      setSelectedItem(item);
+                    }
+                  }}
+                  className={`px-3.5 sm:px-4 py-3 flex items-center gap-3 cursor-pointer transition-colors ${
+                    isKeyboardFocused
+                      ? "bg-[#4338F5]/12 dark:bg-[#4338F5]/20 ring-1 ring-inset ring-[#4338F5]"
+                      : "hover:bg-[#4338F5]/5 dark:hover:bg-white/[0.04]"
+                  }`}
+                >
+                  <ImportanceBadge score={item.importance_score} reason={item.importance_reason} compact />
+
+                  <div className="min-w-0 flex-1 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 sm:gap-3">
+                    <div className="min-w-0 flex items-center gap-2">
+                      {item.is_completed && (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" aria-label="Completed" />
+                      )}
+                      <span className="text-sm font-medium text-[#14162B] dark:text-[#F7F8FC] truncate">
+                        {item.title}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-3 text-xs text-[#14162B]/55 dark:text-[#F7F8FC]/55 shrink-0">
+                      <span className="truncate max-w-[130px]">{item.source_name || item.category}</span>
+                      <span className="font-mono text-[11px]">{estimateReadingTime(item)}</span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setFocusItemId(item.id);
+                      }}
+                      className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold text-[#4338F5] dark:text-[#9D97FF] hover:bg-[#4338F5]/10"
+                      title="Try it in 5 minutes"
+                    >
+                      <Zap className="w-3 h-3" />
+                      5m
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleSaveToggle(item.id, !item.saved);
+                      }}
+                      className={`p-1.5 rounded-md ${
+                        item.saved
+                          ? "text-[#4338F5]"
+                          : "text-[#14162B]/40 dark:text-[#F7F8FC]/40 hover:text-[#4338F5]"
+                      }`}
+                      aria-label={item.saved ? "Unsave" : "Save"}
+                    >
+                      <Bookmark className={`w-3.5 h-3.5 ${item.saved ? "fill-current" : ""}`} />
+                    </button>
+                  </div>
+                </div>
+                );
+              })}
+            </div>
+          </section>
+        </>
       )}
 
-      {/* Items Feed Grid */}
-      {!loading && !error && items.length > 0 && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {items.map((item) => (
-            <FeedCard key={item.id} item={item} onSaveToggle={handleSaveToggle} />
-          ))}
-        </div>
-      )}
+      {/* Side Panel */}
+      <ItemSidePanel
+        item={selectedItem}
+        onClose={() => setSelectedItem(null)}
+        onSaveToggle={handleSaveToggle}
+        onTryLesson={(id) => setFocusItemId(id)}
+        onMarkDone={handleMarkDone}
+      />
+
+      {/* 5-Minute Focus Modal */}
+      <FocusLessonModal
+        itemId={focusItemId}
+        onClose={() => setFocusItemId(null)}
+        onCompletedChange={(id, done) => {
+          setItems((prev) => prev.map((it) => (it.id === id ? { ...it, is_completed: done } : it)));
+        }}
+      />
     </div>
   );
 }
