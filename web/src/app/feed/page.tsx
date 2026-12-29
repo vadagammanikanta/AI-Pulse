@@ -9,6 +9,7 @@ import { FocusLessonModal } from "@/components/FocusLessonModal";
 import { PulseLine } from "@/components/PulseLine";
 import { MissionHud } from "@/components/MissionHud";
 import { formatAuthors, estimateReadingTime } from "@/lib/format";
+import Link from "next/link";
 import {
   RefreshCw,
   AlertTriangle,
@@ -19,6 +20,8 @@ import {
   Clock,
   CheckCircle2,
   ChevronRight,
+  ExternalLink,
+  ArrowUpRight,
 } from "lucide-react";
 
 const CATEGORIES = [
@@ -74,6 +77,7 @@ export default function FeedPage() {
   const [activeSearch, setActiveSearch] = useState<string>("");
 
   const [selectedItem, setSelectedItem] = useState<FeedItem | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
   const [focusItemId, setFocusItemId] = useState<number | null>(null);
   const [focusedIdx, setFocusedIdx] = useState<number>(-1);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
@@ -88,6 +92,7 @@ export default function FeedPage() {
         if (!res.ok) throw new Error(`Search failed with status ${res.status}`);
         const data = await res.json();
         setItems(data);
+        setSelectedItem(data[0] || null);
       } else {
         const params = new URLSearchParams();
         if (category !== "all") params.append("category", category);
@@ -99,6 +104,10 @@ export default function FeedPage() {
         if (!res.ok) throw new Error(`Server returned status ${res.status}`);
         const data = await res.json();
         setItems(data);
+        setSelectedItem((prev) => {
+          if (prev && data.some((d: FeedItem) => d.id === prev.id)) return prev;
+          return data[0] || null;
+        });
       }
     } catch (err: any) {
       setError(err.message || "Failed to load intelligence feed.");
@@ -143,6 +152,7 @@ export default function FeedPage() {
       } else if (key === "enter" && focusedIdx >= 0 && items[focusedIdx]) {
         e.preventDefault();
         setSelectedItem(items[focusedIdx]);
+        setDrawerOpen(true);
       } else if (key === "s") {
         const target = selectedItem || (focusedIdx >= 0 ? items[focusedIdx] : null);
         if (target) {
@@ -227,6 +237,13 @@ export default function FeedPage() {
     visibleItems.length >= 3;
   const todaysThree = showTodaysThree ? visibleItems.slice(0, 3) : [];
   const denseFeedItems = showTodaysThree ? visibleItems.slice(3) : visibleItems;
+
+  const openItem = (item: FeedItem) => {
+    setSelectedItem(item);
+    if (typeof window !== "undefined" && window.innerWidth < 1280) {
+      setDrawerOpen(true);
+    }
+  };
 
   const topScore = items.reduce((max, it) => Math.max(max, it.importance_score || 0), 0);
   const doneCount = items.filter((it) => it.is_completed).length;
@@ -367,7 +384,8 @@ export default function FeedPage() {
           </p>
         </div>
       ) : (
-        <>
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+          <div className="xl:col-span-8 space-y-6 min-w-0">
           {/* Today's 3 */}
           {showTodaysThree && (
             <section aria-label="Today's 3" className="space-y-3">
@@ -388,7 +406,7 @@ export default function FeedPage() {
                   const accent = CATEGORY_ACCENT[lead.category] || CATEGORY_ACCENT.model;
                   return (
                     <article
-                      onClick={() => setSelectedItem(lead)}
+                      onClick={() => openItem(lead)}
                       className={`lg:col-span-7 cursor-pointer rounded-2xl p-5 sm:p-6 bg-gradient-to-br from-[#4338F5]/[0.06] via-white to-white dark:from-[#4338F5]/20 dark:via-[#10132A] dark:to-white/5 border border-[#14162B]/10 dark:border-white/15 ${accent.border} hover:shadow-lg hover:border-[#4338F5]/50 transition-all flex flex-col justify-between gap-4`}
                     >
                       <div className="space-y-3">
@@ -473,7 +491,7 @@ export default function FeedPage() {
                     return (
                     <article
                       key={story.id}
-                      onClick={() => setSelectedItem(story)}
+                      onClick={() => openItem(story)}
                       className={`flex-1 cursor-pointer rounded-2xl p-4 sm:p-5 bg-white dark:bg-white/5 border border-[#14162B]/10 dark:border-white/10 ${accent.border} hover:shadow-md hover:border-[#4338F5]/50 transition-all flex flex-col justify-between gap-3`}
                     >
                       <div className="space-y-2">
@@ -540,7 +558,7 @@ export default function FeedPage() {
                   key={item.id}
                   onClick={() => {
                     setFocusedIdx(globalIdx);
-                    setSelectedItem(item);
+                    openItem(item);
                   }}
                   role="button"
                   tabIndex={0}
@@ -548,7 +566,7 @@ export default function FeedPage() {
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
                       setFocusedIdx(globalIdx);
-                      setSelectedItem(item);
+                      openItem(item);
                     }
                   }}
                   className={`px-3.5 sm:px-4 py-3 flex items-center gap-3 cursor-pointer transition-colors ${
@@ -621,13 +639,130 @@ export default function FeedPage() {
               })}
             </div>
           </section>
-        </>
+          </div>
+
+          {/* Sticky Live Briefing Inspector (Desktop xl+) */}
+          <aside className="hidden xl:block xl:col-span-4 sticky top-20">
+            {selectedItem ? (
+              <div className="rounded-2xl bg-white/85 dark:bg-white/[0.04] backdrop-blur-md border border-[#14162B]/10 dark:border-white/15 p-5 space-y-4 shadow-lg">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] font-mono uppercase tracking-wider text-[#4338F5] dark:text-[#9D97FF] font-semibold">
+                      Live Briefing
+                    </span>
+                    <span className="text-[11px] font-mono uppercase px-2 py-0.5 rounded bg-[#14162B]/5 dark:bg-white/10">
+                      {selectedItem.category}
+                    </span>
+                  </div>
+                  <ImportanceBadge
+                    score={selectedItem.importance_score}
+                    reason={selectedItem.importance_reason}
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <h3 className="font-display text-lg font-bold leading-snug text-[#14162B] dark:text-[#F7F8FC]">
+                    {selectedItem.title}
+                  </h3>
+                  <p className="text-xs text-[#14162B]/55 dark:text-[#F7F8FC]/55">
+                    {[
+                      selectedItem.source_name,
+                      formatAuthors(selectedItem.author),
+                      estimateReadingTime(selectedItem),
+                    ]
+                      .filter(Boolean)
+                      .join(" • ")}
+                  </p>
+                </div>
+
+                {selectedItem.what_is_new && (
+                  <div className="rounded-xl p-3.5 bg-[#F7F8FC] dark:bg-[#10132A]/70 border border-[#14162B]/10 dark:border-white/10 space-y-1">
+                    <p className="text-[10px] font-mono uppercase tracking-wider text-[#4338F5] dark:text-[#9D97FF] font-semibold">
+                      What&apos;s New
+                    </p>
+                    <p className="text-xs leading-relaxed text-[#14162B]/85 dark:text-[#F7F8FC]/85">
+                      {selectedItem.what_is_new}
+                    </p>
+                  </div>
+                )}
+
+                {selectedItem.why_it_matters && (
+                  <div className="rounded-xl p-3.5 bg-[#F7F8FC] dark:bg-[#10132A]/70 border border-[#14162B]/10 dark:border-white/10 space-y-1">
+                    <p className="text-[10px] font-mono uppercase tracking-wider text-[#14162B]/60 dark:text-[#F7F8FC]/60 font-semibold">
+                      Why It Matters
+                    </p>
+                    <p className="text-xs leading-relaxed text-[#14162B]/85 dark:text-[#F7F8FC]/85">
+                      {selectedItem.why_it_matters}
+                    </p>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[#14162B]/10 dark:border-white/10">
+                  <button
+                    type="button"
+                    onClick={() => setFocusItemId(selectedItem.id)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-[#4338F5] hover:bg-[#372CD9] text-white shadow-sm shadow-[#4338F5]/25"
+                  >
+                    <Zap className="w-3.5 h-3.5" />
+                    Try it in 5 minutes
+                  </button>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleSaveToggle(selectedItem.id, !selectedItem.saved)}
+                      className={`p-2 rounded-lg border ${
+                        selectedItem.saved
+                          ? "border-[#4338F5]/40 bg-[#4338F5]/10 text-[#4338F5]"
+                          : "border-[#14162B]/15 dark:border-white/15 text-[#14162B]/60 dark:text-[#F7F8FC]/60"
+                      }`}
+                      title="Save (S)"
+                    >
+                      <Bookmark className={`w-3.5 h-3.5 ${selectedItem.saved ? "fill-current" : ""}`} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleMarkDone(selectedItem.id, !selectedItem.is_completed)}
+                      className={`p-2 rounded-lg border ${
+                        selectedItem.is_completed
+                          ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-500"
+                          : "border-[#14162B]/15 dark:border-white/15 text-[#14162B]/60 dark:text-[#F7F8FC]/60"
+                      }`}
+                      title="Mark Done (D)"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between text-xs pt-1">
+                  <a
+                    href={selectedItem.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-[#14162B]/60 dark:text-[#F7F8FC]/60 hover:text-[#4338F5]"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    Original Source
+                  </a>
+                  <Link
+                    href={`/items/${selectedItem.id}`}
+                    className="inline-flex items-center gap-1 font-semibold text-[#4338F5] dark:text-[#9D97FF] hover:underline"
+                  >
+                    Open Full Page
+                    <ArrowUpRight className="w-3.5 h-3.5" />
+                  </Link>
+                </div>
+              </div>
+            ) : null}
+          </aside>
+        </div>
       )}
 
-      {/* Side Panel */}
+      {/* Mobile/Tablet Side Panel */}
       <ItemSidePanel
-        item={selectedItem}
-        onClose={() => setSelectedItem(null)}
+        item={drawerOpen ? selectedItem : null}
+        onClose={() => setDrawerOpen(false)}
         onSaveToggle={handleSaveToggle}
         onTryLesson={(id) => setFocusItemId(id)}
         onMarkDone={handleMarkDone}

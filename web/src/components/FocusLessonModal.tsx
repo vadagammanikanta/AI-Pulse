@@ -12,6 +12,9 @@ import {
   ExternalLink,
   AlertTriangle,
   Loader2,
+  Copy,
+  Check,
+  Save,
 } from "lucide-react";
 
 interface FocusLessonModalProps {
@@ -38,6 +41,10 @@ export const FocusLessonModal: React.FC<FocusLessonModalProps> = ({
   const [stepIdx, setStepIdx] = useState(0);
   const [isDone, setIsDone] = useState(false);
   const [togglingDone, setTogglingDone] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [notes, setNotes] = useState("");
+  const [savingNotes, setSavingNotes] = useState(false);
+  const [notesSaved, setNotesSaved] = useState(false);
 
   useEffect(() => {
     if (!itemId) return;
@@ -45,6 +52,7 @@ export const FocusLessonModal: React.FC<FocusLessonModalProps> = ({
     setLoading(true);
     setError(null);
     setStepIdx(0);
+    setNotesSaved(false);
 
     Promise.all([
       fetch(`/api/items/${itemId}`).then((r) => {
@@ -57,6 +65,7 @@ export const FocusLessonModal: React.FC<FocusLessonModalProps> = ({
         if (!active) return;
         setDetail(itemData);
         setIsDone(progData?.status === "done" || Boolean(itemData?.is_completed));
+        setNotes(progData?.notes || "");
       })
       .catch((err) => {
         if (active) setError(err.message || "Could not load 5-minute lesson");
@@ -86,51 +95,31 @@ export const FocusLessonModal: React.FC<FocusLessonModalProps> = ({
     const lm = detail.learning_module as Record<string, any> | null;
 
     if (detail.what_is_new) {
-      steps.push({
-        title: "1. What's New",
-        body: detail.what_is_new,
-      });
+      steps.push({ title: "What's New", body: detail.what_is_new });
     }
     if (detail.why_it_matters) {
-      steps.push({
-        title: "2. Why It Matters",
-        body: detail.why_it_matters,
-      });
+      steps.push({ title: "Why It Matters", body: detail.why_it_matters });
     }
     if (lm && Array.isArray(lm.steps) && lm.steps.length > 0) {
       lm.steps.forEach((s: any, i: number) => {
         steps.push({
-          title: `Step ${i + 1}: Hands-on`,
+          title: `Hands-on ${i + 1}`,
           body: [s.instruction, s.explanation].filter(Boolean).join("\n\n"),
           code: s.code_or_command || null,
           evidence: s.evidence_quote || null,
         });
       });
     } else if (lm && (lm.tutorial_5min || lm.key_idea)) {
-      if (lm.key_idea) {
-        steps.push({ title: "Core Concept", body: lm.key_idea });
-      }
-      if (lm.read_for) {
-        steps.push({ title: "What to Read For", body: lm.read_for });
-      }
-      if (lm.tutorial_5min) {
-        steps.push({ title: "5-Minute Walkthrough", body: lm.tutorial_5min });
-      }
-      if (lm.practice_task) {
-        steps.push({ title: "Try It Yourself", body: lm.practice_task });
-      }
+      if (lm.key_idea) steps.push({ title: "Core Concept", body: lm.key_idea });
+      if (lm.read_for) steps.push({ title: "Read For", body: lm.read_for });
+      if (lm.tutorial_5min) steps.push({ title: "5-Min Walkthrough", body: lm.tutorial_5min });
+      if (lm.practice_task) steps.push({ title: "Practice", body: lm.practice_task });
     } else if (detail.how_to_use) {
-      steps.push({
-        title: "How to Use",
-        body: detail.how_to_use,
-      });
+      steps.push({ title: "How to Use", body: detail.how_to_use });
     }
 
     if (detail.pro_tip) {
-      steps.push({
-        title: "Mission Tip",
-        body: detail.pro_tip,
-      });
+      steps.push({ title: "Mission Tip", body: detail.pro_tip });
     }
   }
 
@@ -153,25 +142,67 @@ export const FocusLessonModal: React.FC<FocusLessonModalProps> = ({
     }
   };
 
+  const handleCopyCode = async (code: string) => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  const handleSaveNotes = async () => {
+    if (!detail) return;
+    setSavingNotes(true);
+    setNotesSaved(false);
+    try {
+      const res = await fetch(`/api/learning/${detail.id}/notes`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ notes }),
+      });
+      if (res.ok) {
+        setNotesSaved(true);
+        setTimeout(() => setNotesSaved(false), 2000);
+      }
+    } finally {
+      setSavingNotes(false);
+    }
+  };
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#10132A]/80 backdrop-blur-sm p-3 sm:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#10132A]/85 backdrop-blur-md p-3 sm:p-6"
       role="dialog"
       aria-modal="true"
-      aria-label="5-minute focus lesson"
+      aria-label="5-minute focus arena"
     >
-      <div className="w-full max-w-2xl rounded-2xl bg-[#F7F8FC] dark:bg-[#10132A] border border-[#14162B]/15 dark:border-white/15 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-        {/* Top bar */}
-        <div className="px-5 py-4 border-b border-[#14162B]/10 dark:border-white/10 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-[#4338F5]/15 text-[#4338F5] dark:text-[#9D97FF]">
+      <div className="w-full max-w-3xl rounded-2xl bg-[#F7F8FC] dark:bg-[#10132A] border border-[#4338F5]/30 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+        {/* Header */}
+        <div className="px-5 py-4 border-b border-[#14162B]/10 dark:border-white/10 flex items-center justify-between gap-3 bg-white/50 dark:bg-white/[0.02]">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-[#4338F5] text-white">
               <Zap className="w-3.5 h-3.5" />
-              5-Minute Focus
+              5-Minute Arena
             </span>
             {steps.length > 0 && (
-              <span className="text-xs font-mono text-[#14162B]/60 dark:text-[#F7F8FC]/60">
-                {stepIdx + 1} / {steps.length}
-              </span>
+              <div className="hidden sm:flex items-center gap-1">
+                {steps.map((s, idx) => (
+                  <button
+                    key={s.title}
+                    type="button"
+                    onClick={() => setStepIdx(idx)}
+                    className={`px-2 py-0.5 rounded text-[11px] font-mono transition-colors ${
+                      idx === stepIdx
+                        ? "bg-[#4338F5]/15 text-[#4338F5] dark:text-[#9D97FF] font-bold"
+                        : "text-[#14162B]/45 dark:text-[#F7F8FC]/45 hover:text-[#14162B] dark:hover:text-white"
+                    }`}
+                  >
+                    {idx + 1}
+                  </button>
+                ))}
+              </div>
             )}
           </div>
           <button
@@ -188,7 +219,7 @@ export const FocusLessonModal: React.FC<FocusLessonModalProps> = ({
         {steps.length > 0 && (
           <div className="h-1 bg-[#14162B]/10 dark:bg-white/10 w-full">
             <div
-              className="h-full bg-[#4338F5] transition-all duration-200"
+              className="h-full bg-gradient-to-r from-[#4338F5] to-[#FF5A4E] transition-all duration-200"
               style={{ width: `${((stepIdx + 1) / steps.length) * 100}%` }}
             />
           </div>
@@ -199,7 +230,7 @@ export const FocusLessonModal: React.FC<FocusLessonModalProps> = ({
           {loading ? (
             <div className="py-12 flex flex-col items-center gap-3 text-sm text-[#14162B]/60 dark:text-[#F7F8FC]/60">
               <Loader2 className="w-6 h-6 animate-spin text-[#4338F5]" />
-              <span>Loading lesson steps...</span>
+              <span>Loading interactive lesson...</span>
             </div>
           ) : error ? (
             <div className="py-10 text-center space-y-2 text-[#FF5A4E]">
@@ -209,15 +240,15 @@ export const FocusLessonModal: React.FC<FocusLessonModalProps> = ({
           ) : detail && currentStep ? (
             <>
               <div>
-                <p className="text-xs font-medium text-[#14162B]/55 dark:text-[#F7F8FC]/55 mb-1">
-                  {detail.source_name || detail.category.toUpperCase()}
+                <p className="text-xs font-mono uppercase tracking-wider text-[#4338F5] dark:text-[#9D97FF] mb-1">
+                  {detail.source_name || detail.category} • Step {stepIdx + 1} of {steps.length}
                 </p>
                 <h2 className="font-display text-lg sm:text-xl font-bold text-[#14162B] dark:text-[#F7F8FC]">
                   {detail.title}
                 </h2>
               </div>
 
-              <div className="rounded-xl p-5 bg-white dark:bg-white/5 border border-[#14162B]/10 dark:border-white/10 space-y-3">
+              <div className="rounded-2xl p-5 bg-white dark:bg-white/5 border border-[#14162B]/10 dark:border-white/10 space-y-4">
                 <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#4338F5] dark:text-[#9D97FF]">
                   <BookOpen className="w-3.5 h-3.5" />
                   <span>{currentStep.title}</span>
@@ -226,15 +257,52 @@ export const FocusLessonModal: React.FC<FocusLessonModalProps> = ({
                   {currentStep.body}
                 </p>
                 {currentStep.code && (
-                  <pre className="p-3.5 rounded-lg bg-[#14162B] text-[#F7F8FC] text-xs font-mono overflow-x-auto">
-                    <code>{currentStep.code}</code>
-                  </pre>
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => handleCopyCode(currentStep.code!)}
+                      className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-mono bg-white/10 hover:bg-white/20 text-white"
+                      aria-label="Copy code"
+                    >
+                      {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                      {copied ? "Copied" : "Copy"}
+                    </button>
+                    <pre className="p-4 pr-20 rounded-xl bg-[#14162B] text-[#F7F8FC] text-xs font-mono overflow-x-auto border border-white/10">
+                      <code>{currentStep.code}</code>
+                    </pre>
+                  </div>
                 )}
                 {currentStep.evidence && (
                   <p className="text-xs italic text-[#14162B]/60 dark:text-[#F7F8FC]/60 border-l-2 border-[#4338F5]/50 pl-3">
-                    Source quote: "{currentStep.evidence}"
+                    Source quote: &ldquo;{currentStep.evidence}&rdquo;
                   </p>
                 )}
+              </div>
+
+              {/* Quick Scratchpad Notes */}
+              <div className="rounded-xl p-3.5 bg-white/70 dark:bg-white/[0.03] border border-[#14162B]/10 dark:border-white/10 space-y-2">
+                <div className="flex items-center justify-between">
+                  <label htmlFor="arena-notes" className="text-[11px] font-mono uppercase tracking-wider text-[#14162B]/60 dark:text-[#F7F8FC]/60">
+                    Quick Takeaway Notes
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleSaveNotes}
+                    disabled={savingNotes}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#4338F5] dark:text-[#9D97FF] hover:underline"
+                  >
+                    <Save className="w-3 h-3" />
+                    {notesSaved ? "Saved!" : savingNotes ? "Saving..." : "Save note"}
+                  </button>
+                </div>
+                <textarea
+                  id="arena-notes"
+                  rows={2}
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="Jot down a takeaway or command to remember..."
+                  className="w-full bg-transparent text-xs text-[#14162B] dark:text-[#F7F8FC] placeholder-[#14162B]/40 dark:placeholder-[#F7F8FC]/40 focus:outline-none resize-none"
+                />
               </div>
             </>
           ) : (
@@ -245,7 +313,7 @@ export const FocusLessonModal: React.FC<FocusLessonModalProps> = ({
         </div>
 
         {/* Footer controls */}
-        <div className="px-5 py-4 border-t border-[#14162B]/10 dark:border-white/10 flex flex-wrap items-center justify-between gap-3">
+        <div className="px-5 py-4 border-t border-[#14162B]/10 dark:border-white/10 flex flex-wrap items-center justify-between gap-3 bg-white/40 dark:bg-white/[0.02]">
           <div className="flex items-center gap-2">
             <button
               type="button"

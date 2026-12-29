@@ -41,11 +41,11 @@ export default function RootLayout({
       <body className="min-h-screen flex flex-col bg-[#F7F8FC] dark:bg-[#10132A] text-[#14162B] dark:text-[#F7F8FC] font-sans">
         <Navbar />
         <CommandPalette />
-        <main className="flex-1 max-w-6xl w-full mx-auto px-3 sm:px-6 py-6 sm:py-8">
+        <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-6 sm:py-8">
           {children}
         </main>
         <footer className="border-t border-[#14162B]/10 dark:border-white/10 py-5 px-4 sm:px-6">
-          <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[#14162B]/60 dark:text-[#F7F8FC]/60">
+          <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[#14162B]/60 dark:text-[#F7F8FC]/60">
             <span>AI Pulse • Mission Control for Learning AI</span>
             <FooterStatus />
           </div>
