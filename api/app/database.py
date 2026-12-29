@@ -201,6 +201,23 @@ CREATE VIRTUAL TABLE IF NOT EXISTS items_fts USING fts5(
     content_rowid='id'
 );
 
+CREATE TRIGGER IF NOT EXISTS items_ai AFTER INSERT ON items BEGIN
+    INSERT INTO items_fts(rowid, title, what_is_new, why_it_matters, how_to_use)
+    VALUES (new.id, new.title, new.what_is_new, new.why_it_matters, new.how_to_use);
+END;
+
+CREATE TRIGGER IF NOT EXISTS items_ad AFTER DELETE ON items BEGIN
+    INSERT INTO items_fts(items_fts, rowid, title, what_is_new, why_it_matters, how_to_use)
+    VALUES ('delete', old.id, old.title, old.what_is_new, old.why_it_matters, old.how_to_use);
+END;
+
+CREATE TRIGGER IF NOT EXISTS items_au AFTER UPDATE ON items BEGIN
+    INSERT INTO items_fts(items_fts, rowid, title, what_is_new, why_it_matters, how_to_use)
+    VALUES ('delete', old.id, old.title, old.what_is_new, old.why_it_matters, old.how_to_use);
+    INSERT INTO items_fts(rowid, title, what_is_new, why_it_matters, how_to_use)
+    VALUES (new.id, new.title, new.what_is_new, new.why_it_matters, new.how_to_use);
+END;
+
 -- ── Learning progress & skills (Phase 4 Part B) ────────────────────────────
 CREATE TABLE IF NOT EXISTS learning_progress (
     item_id      INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,

@@ -35,7 +35,7 @@ class RateLimiter:
         self,
         provider: str,
         rpm_limit: int,
-        daily_limit: int,
+        daily_limit: int | None,
         db: "aiosqlite.Connection",
     ) -> bool:
         """
@@ -46,6 +46,9 @@ class RateLimiter:
         self._prune(provider)
         if len(self._window[provider]) >= rpm_limit:
             return False
+
+        if daily_limit is None:
+            return True
 
         # Daily check — read from SQLite
         count = await self._daily_count(provider, db)

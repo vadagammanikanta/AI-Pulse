@@ -14,7 +14,6 @@ The filter is also registered on the root logger so it catches all handlers.
 from __future__ import annotations
 
 import logging
-import re
 
 
 # ---------------------------------------------------------------------------
@@ -31,7 +30,7 @@ class SecretMaskingFilter(logging.Filter):
 
     def __init__(self, secrets: list[str] | None = None) -> None:
         super().__init__()
-        self._patterns: list[tuple[re.Pattern, str]] = []
+        self._replacements: list[tuple[str, str]] = []
         for secret in (secrets or []):
             self._register(secret)
 
@@ -40,9 +39,8 @@ class SecretMaskingFilter(logging.Filter):
             return
         prefix = secret[:4]
         replacement = f"{prefix}****"
-        # Escape the secret so it's safe as a regex literal
-        pattern = re.compile(re.escape(secret))
-        self._patterns.append((pattern, replacement))
+        if (secret, replacement) not in self._replacements:
+            self._replacements.append((secret, replacement))
 
     def add_secret(self, secret: str) -> None:
         """Dynamically add a new secret to mask. Thread-safe for reads."""
@@ -50,41 +48,41 @@ class SecretMaskingFilter(logging.Filter):
 
     def filter(self, record: logging.LogRecord) -> bool:
         """Mask secrets in the formatted message and all record arguments."""
-        if self._patterns:
+        if self._replacements:
             # Mask in the format string
             if isinstance(record.msg, str):
-                for pattern, replacement in self._patterns:
-                    record.msg = pattern.sub(replacement, record.msg)
+                for secret, replacement in self._replacements:
+                    record.msg = record.msg.replace(secret, replacement)
 
             # Mask in positional args
             if record.args:
                 if isinstance(record.args, dict):
                     record.args = {
-                        k: _mask_value(v, self._patterns) for k, v in record.args.items()
+                        k: _mask_value(v, self._replacements) for k, v in record.args.items()
                     }
                 elif isinstance(record.args, tuple):
                     record.args = tuple(
-                        _mask_value(a, self._patterns) for a in record.args
+                        _mask_value(a, self._replacements) for a in record.args
                     )
 
             # Mask in exc_text if already rendered
             if record.exc_text and isinstance(record.exc_text, str):
-                for pattern, replacement in self._patterns:
-                    record.exc_text = pattern.sub(replacement, record.exc_text)
+                for secret, replacement in self._replacements:
+                    record.exc_text = record.exc_text.replace(secret, replacement)
 
         return True  # always emit — we only mutate, never suppress
 
 
-def _mask_value(value: object, patterns: list[tuple[re.Pattern, str]]) -> object:
-    """Apply all masking patterns to a single log argument (string or exception)."""
+def _mask_value(value: object, replacements: list[tuple[str, str]]) -> object:
+    """Apply all masking replacements to a single log argument (string or exception)."""
     if isinstance(value, str):
-        for pattern, replacement in patterns:
-            value = pattern.sub(replacement, value)
+        for secret, replacement in replacements:
+            value = value.replace(secret, replacement)
         return value
     elif isinstance(value, BaseException):
         val_str = str(value)
-        for pattern, replacement in patterns:
-            val_str = pattern.sub(replacement, val_str)
+        for secret, replacement in replacements:
+            val_str = val_str.replace(secret, replacement)
         return val_str
     return value
 

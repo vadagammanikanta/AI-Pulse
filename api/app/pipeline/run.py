@@ -243,7 +243,7 @@ async def _insert_item(
         external_id=getattr(raw, "external_id", None),
     )
 
-    async with db.execute(
+    await db.execute(
         """
         INSERT INTO items (
             raw_item_id, source_id, title, url, author, published_at,
@@ -287,9 +287,13 @@ async def _insert_item(
             settings.embedding_model,
             validator_result,
         ),
-    ) as cur:
-        await db.commit()
-        return cur.lastrowid  # type: ignore[return-value]
+    )
+
+    async with db.execute("SELECT id FROM items WHERE raw_item_id = ?", (raw.id,)) as id_cur:
+        id_row = await id_cur.fetchone()
+    item_id = int(id_row[0])
+    await db.commit()
+    return item_id
 
 
 async def _start_run(db: aiosqlite.Connection) -> int:

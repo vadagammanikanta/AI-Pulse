@@ -16,11 +16,29 @@ from datetime import datetime, timezone
 from typing import Any
 
 import aiosqlite
+import numpy as np
 
 from app.config import settings
 from app.pipeline.ranker import is_hn_source
 
 logger = logging.getLogger(__name__)
+
+
+def _deserialize_embedding(raw_emb: Any) -> list[float] | None:
+    """Deserialize float32 BLOB bytes or JSON string into a float list."""
+    if not raw_emb:
+        return None
+    try:
+        if isinstance(raw_emb, (bytes, bytearray, memoryview)):
+            return np.frombuffer(raw_emb, dtype=np.float32).tolist()
+        if isinstance(raw_emb, str):
+            parsed = json.loads(raw_emb)
+            return parsed if isinstance(parsed, list) else None
+        if isinstance(raw_emb, list):
+            return raw_emb
+    except Exception:
+        return None
+    return None
 
 
 def _cosine_similarity(vec1: list[float], vec2: list[float]) -> float:
@@ -74,12 +92,7 @@ async def get_learning_queue(
     completed_items = []
     completed_skills = set()
     for r in done_rows:
-        emb = None
-        if r["embedding"]:
-            try:
-                emb = json.loads(r["embedding"]) if isinstance(r["embedding"], str) else r["embedding"]
-            except Exception:
-                pass
+        emb = _deserialize_embedding(r["embedding"])
 
         next_topic = ""
         if r["learning_module_json"]:
@@ -153,12 +166,7 @@ async def get_learning_queue(
         practice_task = lm.get("practice_task")
 
         # Parse embedding
-        c_emb = None
-        if c["embedding"]:
-            try:
-                c_emb = json.loads(c["embedding"]) if isinstance(c["embedding"], str) else c["embedding"]
-            except Exception:
-                pass
+        c_emb = _deserialize_embedding(c["embedding"])
 
         # Calculate recency bonus/decay
         pub_dt = _parse_iso_dt(c["published_at"]) or _parse_iso_dt(c["processed_at"])
