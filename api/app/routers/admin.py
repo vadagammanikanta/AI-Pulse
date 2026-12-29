@@ -82,6 +82,17 @@ async def trigger_pipeline(
     return PipelineRunResponse(message="Pipeline started in background")
 
 
+@router.post("/seed")
+async def seed_default_sources(
+    db: aiosqlite.Connection = Depends(get_db),
+) -> dict:
+    """Idempotently seed default ingestion sources into the database."""
+    from app.tools.seed_sources import SOURCES, seed
+
+    await seed(db=db)
+    return {"message": f"Seeded {len(SOURCES)} default sources"}
+
+
 # ---------------------------------------------------------------------------
 # Stats
 # ---------------------------------------------------------------------------
